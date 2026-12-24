@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert';
-import { PRESET, indiceFocus, livelloPercussioni, timbro, noteDa, norm, SOGLIA_PERCUSSIONI, TEMPO_MIN, TEMPO_MAX, Music } from '../js/music.mjs';
+import { PRESET, indiceFocus, livelloPercussioni, timbro, noteDa, norm, SOGLIA_PERCUSSIONI, TEMPO_MIN, TEMPO_MAX, Music, daEnergia, energiaDi, accordo } from '../js/music.mjs';
 
 test('preset: la musica calma non ha percussioni, quella energica si', () => {
   assert.strictEqual(livelloPercussioni(PRESET.calmo), 0);
@@ -40,4 +40,12 @@ test('Music.set limita i tre cursori e non ne ammette altri', () => {
   assert.strictEqual(m.p.tempo, 140); assert.strictEqual(m.p.densita, 1); assert.strictEqual(m.p.morbidezza, 0);
   assert.deepStrictEqual(Object.keys(norm(m.p)).sort(), ['densita', 'morbidezza', 'tempo']);
   assert.deepStrictEqual(Object.keys(m.p).sort(), ['densita', 'morbidezza', 'tempo'], 'nessun quarto cursore');
+});
+
+test('un cursore solo: energia e parametri vanno e tornano, dentro i limiti', () => {
+  for (let e = 0; e <= 1.0001; e += 0.1) { const p = daEnergia(e); assert.ok(Math.abs(energiaDi(p) - e) < 0.02, String(e)); assert.ok(p.tempo >= TEMPO_MIN && p.tempo <= TEMPO_MAX); }
+});
+test('accordo: musica calma sul terreno soffice, energica sul compatto', () => {
+  assert.ok(accordo(daEnergia(0), -0.9) > 0.9 && accordo(daEnergia(1), 0.9) > 0.9 && accordo(daEnergia(0.5), 0) > 0.9);
+  assert.strictEqual(accordo(daEnergia(1), -0.9), 0); assert.strictEqual(accordo(daEnergia(0), 0.9), 0);
 });

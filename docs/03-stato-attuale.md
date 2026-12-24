@@ -100,3 +100,10 @@ mentale -> coerenza con una condizione -> punteggio, con A che aiuta via musica)
 - **App W0.2 (WD-5)**: partita di **5 minuti** e calibrazione con blocchi da 30 s (R-01 modificato dal docente); **terreni a 5 livelli**, ostacoli vari e gemme (R-06 esteso); musica a **3 cursori**, senza percussioni nel rilassamento, con deriva dei cursori (R-04, R-05); **database v2** per la ricerca con scheda del partecipante e consenso (`web/06-dati-ricerca.md`). Migrazione automatica del database v1.
 - **Proposta** (non implementata): secondo parametro controllabile con la mente, `web/07-secondo-parametro-mentale.md`.
 - **Resta aperto**: pulizia del segnale con rilevatori (`web/03`), gamepad per A, validazione del segnale su piu' persone, modulo di consenso/informativa da approvare con dirigente e DPO.
+
+## Aggiornamento 24/12/2026 - la talpa W1.0, giocabile anche con un sensore che va male
+
+- **Decisione WD-6** (`web/01-decisioni-e-vincoli.md`): il gioco non dipende piu' dal sensore. Un tasto fa la parte della mente e subentra da solo quando il segnale e' sporco, manca o il profilo non e' affidabile. Chi vuole le regole severe (ricerca) ha l'opzione "solo sensore".
+- **Aggiunti**: partita da soli, guida, tre difficolta', partite da 1/2/5 minuti, scudo, slancio, zone, stelle, record, pausa, effetti sonori, telefono, gamepad, grafica e schermate nuove; database v3 (chi comandava e quanto ha guidato il sensore).
+- **Verificato** con otto sensori finti, partite automatiche nel browser e test. **Non verificato**: EEG vero, gamepad vero, bilanciamento con persone.
+- **Resta aperto**: pulizia del segnale con rilevatori (`web/03`), causa del 45% di qualita' della prima partita vera, consenso e informativa da approvare.

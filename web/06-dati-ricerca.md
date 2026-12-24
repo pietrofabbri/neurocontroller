@@ -1,12 +1,14 @@
 # 06 · Dati per la ricerca: dizionario, protocollo di raccolta, limiti
 
-Stato: 10/10/2026, schema del database **v2**, app **W0.2**. Questo documento è scritto per essere letto senza altro contesto: descrive che cosa si raccoglie, perché, con quali unità, quali sono i limiti e che cosa serve prima di pubblicare qualcosa.
+Stato: 24/12/2026, schema del database **v3**, app **W1.0**. Questo documento è scritto per essere letto senza altro contesto: descrive che cosa si raccoglie, perché, con quali unità, quali sono i limiti e che cosa serve prima di pubblicare qualcosa.
 
 Un test automatico (`tests/test_server.py`, classe `DataDictionaryTests`) controlla che **ogni colonna** del database e **ogni valore ammesso** compaiano in questo file tra apici inversi. Se aggiungi una colonna e non la descrivi qui, il test fallisce.
 
 ## 1. Che cosa è questo insieme di dati
 
-Il gioco "La talpa" ha due giocatori. **A** guida la talpa con una tastiera o un controller e controlla la musica con tre cursori: è l'unico canale da A verso B. **B** ascolta la musica e prova a portarsi in uno stato rilassato o concentrato, secondo il terreno sotto la talpa. Lo stato di B è stimato da **un solo canale EEG** di un sensore economico (BioAmp EXG Pill con Arduino). Più lo stato di B è coerente con il terreno, più la talpa scende.
+Il gioco "La talpa" si gioca in uno o in due. In due, **A** guida la talpa con una tastiera o un controller e sceglie la musica (un cursore solo, oppure tre nella modalità per la ricerca): è l'unico canale da A verso B. **B** ascolta la musica e prova a portarsi in uno stato rilassato o concentrato, secondo il terreno sotto la talpa. Lo stato di B è stimato da **un solo canale EEG** di un sensore economico (BioAmp EXG Pill con Arduino). Più lo stato di B è coerente con il terreno, più la talpa scende.
+
+**Dalla W1.0 si gioca anche quando il sensore va male**: accanto al sensore c'è un tasto che fa la parte della mente, e nella modalità normale (`b_control` = `misto`) il gioco passa dall'uno all'altro da solo. Molte partite con il sensore collegato sono quindi guidate in parte dal tasto. **Per la ricerca si usano solo le partite con `b_control` = `sensore`** (opzione "solo sensore"), oppure i secondi in cui `sensor_weight` vale quasi 1.
 
 Ogni partita produce: una riga riassuntiva (`games`), una serie di un punto al secondo (`game_series`) e, una volta per persona, una scheda anonima (`players`). Non si salva il segnale EEG grezzo (vedi sez. 6).
 
@@ -51,7 +53,7 @@ Cancellare una persona (gestione dei giocatori) cancella anche le sue partite e 
 
 ## 4. Tabella `games` (una riga per partita)
 
-Unità: secondi (`_s`), metri (`_m`), percentuali 0–100 (`_pct`), frazioni 0–1 dove indicato. I tempi `coherent_s`, `neutral_s`, `incoherent_s`, `artifact_s` sommano la durata effettiva.
+Unità: secondi (`_s`), metri (`_m`), percentuali 0–100 (`_pct`), frazioni 0–1 dove indicato. I tempi `coherent_s`, `neutral_s`, `incoherent_s`, `artifact_s` sommano la durata effettiva, **tranne quando `b_control` = `misto`**: lì il tasto continua a giocare mentre il segnale è sporco, quindi `artifact_s` si sovrappone agli altri tre, che da soli sommano la durata.
 
 **Identificazione e risultato**
 
@@ -59,14 +61,14 @@ Unità: secondi (`_s`), metri (`_m`), percentuali 0–100 (`_pct`), frazioni 0�
 |---|---|
 | `id` | Numero progressivo della partita. |
 | `played_at` | Fine della partita, UTC. |
-| `player_a`, `player_b` | Codici di chi guida/controlla la musica (A) e di chi dà lo stato mentale (B). |
-| `source` | `sensore` (EEG vero) oppure `simulata` (persona finta, tastiera). |
+| `player_a`, `player_b` | Codici di chi guida/controlla la musica (A) e di chi dà lo stato mentale (B). Uguali quando si gioca da soli (`n_people` = 1). |
+| `source` | `sensore` (EEG vero) oppure `simulata` (persona finta, tastiera). `sensore` dice solo che il sensore era collegato: quanto ha guidato lo dicono `b_control` e `sensor_share_pct`. |
 | `seed` | Seme del generatore del mondo: stesso seme, stessi terreni e ostacoli. Permette di rigiocare. |
 | `duration_s` | Durata effettiva. |
-| `duration_planned_s` | Durata prevista (300 s la partita normale dal 10/10/2026; 60 e 20 s le prove). |
+| `duration_planned_s` | Durata prevista (60, 120 o 300 s dalla W1.0; prima 300 s la partita normale, 60 e 20 s le prove). |
 | `depth_m` | Profondità raggiunta. |
 | `gems` | Gemme raccolte (80 punti ciascuna). |
-| `rocks_hit` | Ostacoli urtati (rocce, massi, mobili, muri). Ogni urto ferma la talpa per ~1,4 s (1,8 s per massi e muri; il doppio in turbo). |
+| `rocks_hit` | Ostacoli urtati (rocce, massi, mobili, muri). Ogni urto ferma la talpa per ~1,4 s (1,8 s per massi e muri; di più in turbo), ridotti con `difficulty` `facile` e `normale`. Gli urti assorbiti da uno scudo non si contano. |
 | `score` | Punti: 10 per metro più 80 per gemma. |
 | `app_version` | Versione dell'app che ha giocato (le regole cambiano tra versioni: non confrontare senza guardarla). |
 
@@ -77,9 +79,9 @@ Unità: secondi (`_s`), metri (`_m`), percentuali 0–100 (`_pct`), frazioni 0�
 | `coherent_s` | Secondi con coerenza ≥ 0,5. |
 | `neutral_s` | Secondi con coerenza < 0,5 e stato di B "neutro". |
 | `incoherent_s` | Secondi con coerenza < 0,5 e stato opposto al terreno. |
-| `artifact_s` | Secondi in cui il segnale non era valido (finestra scartata o dubbia): nessun punto. |
+| `artifact_s` | Secondi in cui il segnale non era valido (finestra scartata, dubbia o assente). Con `b_control` = `sensore` non dà punti; con `misto` in quei secondi il segnale pesa zero e guida il tasto. |
 | `quality_pct` | Percentuale di tempo con segnale valido: 100 × (1 − `artifact_s` / durata). |
-| `coherence_mean` | Coerenza media (0–1) sul tempo con segnale valido. |
+| `coherence_mean` | Coerenza media (0–1) sul tempo giocato con un comando valido. Dipende da `difficulty` (sez. 7) e, con `misto`, anche da come è stato usato il tasto: **non è una misura di B** se `b_control` non è `sensore`. |
 
 **Disturbi** (nuovi nella v2: servono a capire che cosa sporca il segnale)
 
@@ -95,6 +97,16 @@ Unità: secondi (`_s`), metri (`_m`), percentuali 0–100 (`_pct`), frazioni 0�
 |---|---|
 | `turbo_s` | Secondi di scavo veloce (più profondità, più rischio). |
 | `terrain_changes` | Quante volte è cambiato il terreno sotto la talpa. |
+
+**Chi comandava** (nuovi nella v3; vuoti nelle partite precedenti)
+
+| Colonna | Significato |
+|---|---|
+| `b_control` | Chi faceva la parte della mente: `tasto` (premuto = concentrato, lasciato = rilassato), `misto` (sensore quando è pulito, altrimenti tasto), `sensore` (solo sensore: segnale sporco = nessun punto, le regole di prima), `computer` (persona simulata). |
+| `sensor_share_pct` | Quanto ha guidato in media il sensore, 0–100. Con `misto` è la media di `sensor_weight`. |
+| `n_people` | 1 = una persona sola fa A e B; 2 = due persone. |
+| `difficulty` | `facile`, `normale`, `difficile`. Cambia la tolleranza della coerenza, il numero di ostacoli e la durata degli stordimenti. `difficile` ha le stesse regole delle partite fino alla W0.2. |
+| `music_mode` | `automatica` (la sceglie il gioco secondo il terreno: da soli), `un-cursore` (A regola solo l'energia; nessuna deriva), `tre-cursori` (ritmo, note, morbidezza, con la deriva: la condizione delle partite fino alla W0.2). |
 
 **Musica di A** (media sui punti della serie)
 
@@ -112,7 +124,7 @@ Unità: secondi (`_s`), metri (`_m`), percentuali 0–100 (`_pct`), frazioni 0�
 | `signal_fs_hz` | Frequenza di campionamento misurata, campioni/s. Con il firmware attuale a 9600 baud è circa 193, non 250: è un limite del collegamento, e le bande vengono calcolate con la frequenza misurata. Con il segnale simulato vale 250. |
 | `sensor_format` | `ascii` (righe di testo, 9600 baud) oppure `chords` (pacchetti binari, 115200 baud). |
 | `sensor_baud` | Baud rilevato. |
-| `profile_level` | Esito della calibrazione: `affidabile`, `debole`, `non affidabile`. Con il sensore si gioca solo con `affidabile`. |
+| `profile_level` | Esito della calibrazione: `affidabile`, `debole`, `non affidabile`. Dalla W1.0 si gioca con ogni esito, ma cambia il peso massimo del sensore: `affidabile` 1, `debole` 0,5, `non affidabile` 0 (guida il tasto). |
 | `profile_dprime` | d′ tra rilassato e concentrato nelle finestre pulite della calibrazione (soglie: affidabile se d′ ≥ 1,5 e accuratezza ≥ 0,80). |
 | `profile_accuracy` | Accuratezza bilanciata della calibrazione (0–1). Stimata sugli stessi dati che hanno costruito il profilo: **è ottimistica** (nessuna validazione incrociata). |
 | `calib_protocol` | `web-v1-30s` = quattro blocchi da 30 s (rilassamento, sottrazioni, rilassamento, moltiplicazioni; 4 s di assestamento scartati per blocco); `simulata-rapida` = calibrazione sul segnale simulato. Il protocollo del Python (`neurocontroller/protocol.py`) usa 60 s per blocco: i profili non sono confrontabili senza guardare questa colonna. |
@@ -141,6 +153,7 @@ Collegata a `games` da `game_id`. Una riga ogni secondo di gioco.
 | `tempo` | Ritmo della musica, bpm, in quel secondo. |
 | `density` | Densità di note (0–1). |
 | `softness` | Morbidezza del timbro (0–1). |
+| `sensor_weight` | Quanto contava il sensore in quel secondo (0 = solo tasto, 1 = solo sensore). Con `misto`, `score_b` e `state` sono la **miscela** dei due con questo peso, non la sola stima EEG. Vuoto prima della v3. |
 | `reason` | Perché la finestra non era pulita: vuoto (pulita), `ampiezza`, `alta_freq`, `entrambi`, `vicino_soglia` (dubbia). |
 
 ## 6. Che cosa NON si raccoglie, e perché
@@ -152,9 +165,10 @@ Collegata a `games` da `game_id`. Una riga ogni secondo di gioco.
 
 ## 7. Definizioni delle grandezze derivate
 
-- **Coerenza**: `max(0, 1 − |s − b| / 0,6)`, con `s` = `score_b` e `b` = bersaglio del terreno: soffice −0,9; morbido −0,45; medio 0; duro +0,45; compatto +0,9. Piena sul bersaglio, nulla a 0,6 di distanza. Sui livelli intermedi lo stato "neutro" può quindi essere quello giusto.
+- **Coerenza**: `max(0, 1 − |s − b| / L)`, con `L` = 0,6 a difficoltà `difficile` (e in tutte le partite fino alla W0.2), 0,75 a `normale`, 0,95 a `facile`; con `misto`, `L` cresce ancora fino al 35% in proporzione a `sensor_weight`, perché una stima EEG è più lenta e tremolante di un tasto, con `s` = `score_b` e `b` = bersaglio del terreno: soffice −0,9; morbido −0,45; medio 0; duro +0,45; compatto +0,9. Piena sul bersaglio, nulla a distanza `L`. Sui livelli intermedi lo stato "neutro" può quindi essere quello giusto.
 - **Indice di focus della musica**: `0,45 · ritmo_norm + 0,35 · densità + 0,20 · (1 − morbidezza)`, con `ritmo_norm = (bpm − 60)/80`. Le percussioni sono assenti fino a 0,5; la cassa entra sopra 0,5; il piatto sopra ≈ 0,68. Il tappeto sonoro (pad) c'è solo nella musica calma e sparisce verso 0,65.
-- **Deriva dei cursori**: durante la partita i tre cursori di A si spostano da soli, in modo casuale e riproducibile dal seme (`CFG.derivaMusica` = 0,03; 0 la spegne). A deve riportarli dove serve. È una scelta di progetto per rendere il compito di A più impegnativo: va considerata come una condizione sperimentale fissa, non come rumore da ignorare.
+- **Musica giusta**: quando la musica la sceglie una persona ed è adatta al terreno, la talpa scava fino al 10% più in fretta; restando in sintonia cresce lo "slancio", fino al 30%. Cambiano `depth_m` e `score`, non `coherence`.
+- **Deriva dei cursori** (solo con `music_mode` = `tre-cursori`): durante la partita i tre cursori di A si spostano da soli, in modo casuale e riproducibile dal seme (`CFG.derivaMusica` = 0,03; 0 la spegne). A deve riportarli dove serve. È una scelta di progetto per rendere il compito di A più impegnativo: va considerata come una condizione sperimentale fissa, non come rumore da ignorare.
 - **Finestra EEG**: 512 campioni, passo 125 campioni (≈ 0,5 s a 250 Hz; più lungo a 193 Hz), tolta la tendenza, finestra di Hann, FFT. Bande: δ, θ, α, β, γ. Indice di impegno `E = ln(β / (α + θ))`. Stato = confronto tra `E` mediato su 3 finestre e la soglia del profilo (margine ±0,25).
 - **Disturbo**: finestra scartata se RMS > soglia o energia ad alta frequenza > soglia; le soglie vengono dalla calibrazione (fattori 1,5–5 sulla mediana per RMS, 2–20 per l'alta frequenza, scelti perché si scarti non più del 2,5% delle finestre di calibrazione per ciascun criterio).
 
@@ -176,11 +190,11 @@ Questa sezione è un promemoria operativo, **non una consulenza legale**. Le dec
 - **Misure ripetute.** Più partite della stessa persona non sono indipendenti: usare modelli a effetti misti (persona come effetto casuale) o analizzare per persona. Gli effetti di apprendimento e di stanchezza sono confusi con l'ordine delle partite: registrare l'ordine (`id`, `played_at`) e, se possibile, bilanciarlo.
 - **Circolarità.** La musica di A cambia lo stato di B solo se B reagisce; ma A sceglie la musica guardando il terreno e B vede lo stesso schermo. Quindi una correlazione musica–stato può dipendere dal fatto che B **sa** che cosa deve fare (strategia volontaria), non dall'effetto della musica. Per isolare l'effetto servirebbero condizioni in cui B non vede il terreno oppure la musica è assegnata a caso.
 - **Soglie non validate su più persone.** Il profilo è individuale; non c'è un confronto con uno standard.
-- **Versioni.** Le regole del gioco sono cambiate (durata 600 → 300 s, terreni da 2 a 5 livelli, cursori da 4 a 3, deriva dei cursori). Le partite del 09/10/2026 sono della versione W0.1: nella migrazione il cursore di timbro è stato convertito (`softness` = 1 − luminosità) e i terreni sono i soli `soffice` e `compatto`. Filtrare per `app_version` (vuoto = W0.1).
+- **Versioni.** Dalla W1.0 cambiano velocità (slancio, musica giusta), scudi, zone e difficoltà: profondità e punteggi non si confrontano con le versioni precedenti. Prima ancora le regole erano già cambiate (durata 600 → 300 s, terreni da 2 a 5 livelli, cursori da 4 a 3, deriva dei cursori). Le partite del 09/10/2026 sono della versione W0.1: nella migrazione il cursore di timbro è stato convertito (`softness` = 1 − luminosità) e i terreni sono i soli `soffice` e `compatto`. Filtrare per `app_version` (vuoto = W0.1).
 
 ## 10. Come analizzare (suggerimenti, non risultati)
 
-- Partire dai soli `source = 'sensore'` con `profile_level = 'affidabile'` e `quality_pct` ≥ 60.
+- Partire dai soli `source = 'sensore'` con `b_control = 'sensore'` (vuoto nelle partite prima della W1.0, che erano tutte così), `profile_level = 'affidabile'` e `quality_pct` ≥ 60.
 - Per ogni persona: correlazione tra la serie `softness`/`tempo`/`density` (ritardata di alcuni secondi) e `score_b`, tenendo conto che `score_b` è relativo al profilo.
 - Controllo negativo: stessi calcoli sulle partite `simulata` con persona "nulla" (non reagisce): deve dare nessun effetto; se lo dà, l'analisi è sbagliata.
 - Riportare sempre quanti secondi di segnale valido stanno dietro ogni numero.

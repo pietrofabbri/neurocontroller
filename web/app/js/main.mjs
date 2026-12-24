@@ -265,7 +265,7 @@ function finePartita() {
   testo('f-dettagli', 'In sintonia ' + Math.round(st.tCoerente) + ' s, fuori ' + Math.round(st.tNeutro + st.tIncoerente) + ' s, fermo per gli urti ' + Math.round(st.tStordito) + ' s. ' +
     (k.modo === 'tasto' ? 'La mente era comandata dal tasto: nessun segnale misurato. ' : 'Segnale non pulito per ' + Math.round(sporco) + ' s (ampiezza ' + Math.round(ks.tAmpiezza) + ' s, muscoli ' + Math.round(ks.tAltaFreq) + ' s, dubbio ' + Math.round(ks.tDubbio) + ' s, nessun dato ' + Math.round(ks.tAssente) + ' s). ') +
     'Nel grafico: la linea è la discesa, i colori sono i terreni, le barre gialle in basso i momenti in sintonia' + (k.modo === 'computer' ? '. Segnale simulato.' : '.'));
-  disegnaRiepilogo($('riepilogo'), ser); $('f-ancora').focus(); salva();
+  disegnaRiepilogo($('riepilogo'), ser); $('f-ancora').focus({ preventScroll: true }); salva();
 }
 /** Un solo consiglio: quello che farebbe guadagnare di piu'. */
 function consiglio(g, k, sens) {

@@ -109,9 +109,10 @@ export class Scena {
   }
   misura() {
     const w = this.c.clientWidth || innerWidth, h = this.c.clientHeight || innerHeight, d = Math.min(2, window.devicePixelRatio || 1);
+    this.yTalpa = h * (h > w ? 0.37 : h < 560 ? 0.48 : 0.36);   // sempre: la schermata iniziale del telefono la sposta
     if (this.W === w && this.H === h && this.d === d) return;
     this.W = w; this.H = h; this.d = d; this.c.width = Math.round(w * d); this.c.height = Math.round(h * d);
-    this.corsia = Math.min(w * 0.46, h * 0.62); this.ppm = clamp(h / 15.5, 34, 62); this.yTalpa = h * (h > w ? 0.37 : 0.36);
+    this.corsia = Math.min(w * 0.46, h * 0.62); this.ppm = clamp(h / 15.5, 34, 62);
     this.rTalpa = clamp(this.corsia * 0.082, 20, 40); this.cx = (this.centro || 0.5) * w;
   }
   /** Reazioni agli eventi di Partita.passo. */

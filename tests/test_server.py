@@ -178,6 +178,17 @@ class ServerTests(unittest.TestCase):
         self.assertIn("age_years", lst["players"][0])
         self.assertIn("consent", lst["players"][0])
 
+    def test_w1_fields_are_stored_and_checked(self):
+        self.call("POST", "/api/players", {"code": "P61"})
+        extra = dict(b_control="misto", sensor_share_pct=41.5, n_people=1, difficulty="facile", music_mode="automatica")
+        status, _ = self.call("POST", "/api/games", _game(player_a="P61", player_b="P61", app_version="W1.0", **extra))
+        self.assertEqual(status, 201)
+        _, lst = self.call("GET", "/api/games?player=P61")
+        self.assertEqual({k: lst["games"][0][k] for k in extra}, extra)
+        for bad in ({"b_control": "magia"}, {"sensor_share_pct": 101}, {"n_people": 3}, {"difficulty": "x"}, {"music_mode": "x"}):
+            status, _ = self.call("POST", "/api/games", _game(player_a="P61", player_b="P61", **bad))
+            self.assertEqual(status, 400, bad)
+
     def test_sensor_games_do_not_need_consent_or_player_card(self):
         for code in ("P51", "P52"):
             self.call("POST", "/api/players", {"code": code})
@@ -236,6 +247,33 @@ class MigrationTests(unittest.TestCase):
     def _columns(self, store, table):
         with store._tx() as c:
             return [r[1] for r in c.execute("PRAGMA table_info(%s)" % table)]
+
+    def test_v2_database_is_migrated_without_losing_games(self):
+        import sqlite3
+        if sqlite3.sqlite_version_info < (3, 35):
+            self.skipTest("ALTER TABLE DROP COLUMN serve solo a costruire il database di prova")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "g.sqlite3"
+            Store(path)
+            conn = sqlite3.connect(str(path))                   # un database v2: come il v3, senza le colonne nuove
+            for col in ("b_control", "sensor_share_pct", "n_people", "difficulty", "music_mode"):
+                conn.execute("ALTER TABLE games DROP COLUMN %s" % col)
+            conn.execute("ALTER TABLE game_series DROP COLUMN sensor_weight")
+            conn.execute("PRAGMA user_version = 2")
+            conn.execute("INSERT INTO players (code, created_at) VALUES ('P01', '2026-10-10T10:00:00Z')")
+            conn.execute("INSERT INTO games (played_at, player_a, player_b, source, seed, duration_s, depth_m, gems, rocks_hit, coherent_s,"
+                         " incoherent_s, neutral_s, artifact_s, quality_pct, score) VALUES ('2026-10-10T10:00:00Z','P01','P01','sensore',7,300,120.5,2,3,100,50,100,50,83,1365)")
+            conn.commit()
+            conn.close()
+            st = Store(path)
+            self.assertEqual(st.migrated_from, 2)
+            self.assertTrue((Path(tmp) / "g.sqlite3.v2.bak").is_file(), "copia di sicurezza")
+            g = st.list_games(None, 5)[0]
+            self.assertEqual((g["depth_m"], g["source"]), (120.5, "sensore"))
+            fresh = Store(Path(tmp) / "nuovo.sqlite3")
+            for table in ("players", "games", "game_series"):
+                self.assertEqual(sorted(self._columns(st, table)), sorted(self._columns(fresh, table)), table)
+            self.assertIsNone(Store(path).migrated_from)
 
     def test_v1_database_is_migrated_without_losing_games(self):
         import sqlite3

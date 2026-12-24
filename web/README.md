@@ -1,9 +1,10 @@
 # web/ - versione web del neurocontroller
 
-> **Stato (10 ottobre 2026): app W0.2** - la **talpa** (partita di 5 minuti, terreni a 5 livelli, ostacoli e gemme),
-> musica di A a 3 cursori, database locale con scheda del partecipante e consenso (`05-talpa-w0.md`, `06-dati-ricerca.md`).
-> Si avvia con `python3 -m neurocontroller serve`. Il sensore vero e' stato collegato e **una partita e' stata giocata**,
-> ma il segnale e' risultato molto disturbato: la pulizia del segnale (`03`) e' ancora solo progettata.
+> **Stato (24 dicembre 2026): app W1.0** - la **talpa** si gioca **sempre**, da soli o in due: un tasto fa la parte
+> della mente e subentra da solo quando il sensore e' sporco, assente o poco affidabile. Guida di un minuto, tre
+> difficolta', telefono, gamepad, grafica nuova (`05-talpa-w0.md` sez. 0, decisione WD-6 in `01`).
+> Si avvia con `python3 -m neurocontroller serve`. Il sensore **vero** e' stato provato una volta sola (ottobre,
+> segnale molto disturbato): la W1.0 e' provata con sensori **finti**; la pulizia del segnale (`03`) resta da fare.
 
 ## Che cos'e'
 

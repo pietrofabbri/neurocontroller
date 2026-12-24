@@ -82,3 +82,11 @@ test('migrazione dal v1 del browser: partite e giocatori restano, i cursori si c
   assert.strictEqual(a.serie(1)[0].softness, 0.75); assert.strictEqual(a.serie(1)[0].density, 0.5); assert.strictEqual(a.serie(1)[0].reason, '');
   a.salvaPartita(partita('P01', 'P02')); assert.strictEqual(a.partite(null).length, 2);
 });
+
+test('campi della W1.0: chi guida, quota del sensore, difficolta\', musica, da soli', () => {
+  const a = new ArchivioLocale(mem()); a.nuovoGiocatore();
+  const w1 = { b_control: 'misto', sensor_share_pct: 41.5, n_people: 1, difficulty: 'facile', music_mode: 'automatica' };
+  a.salvaPartita(partita('P01', 'P01', w1)); const g = a.partite(null)[0];
+  for (const k of Object.keys(w1)) assert.strictEqual(g[k], w1[k], k);
+  for (const over of [{ b_control: 'magia' }, { sensor_share_pct: 101 }, { n_people: 3 }, { difficulty: 'impossibile' }, { music_mode: 'boh' }]) assert.throws(() => a.salvaPartita(partita('P01', 'P01', over)), JSON.stringify(over));
+});

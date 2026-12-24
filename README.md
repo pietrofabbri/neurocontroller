@@ -6,10 +6,11 @@ collegato a un gioco GameMaker. Realizzato da un gruppo di studenti volontari co
 docente referente, con metodo **MVP incrementale** e quattro ruoli (hardware, audio
 design, deployment, game design).
 
-> **Stato (7 ottobre 2026): prototipo di pipeline funzionante nell'ultimo anello (sensore ->
-> gioco); calibrazione per persona con compiti cognitivi implementata ma provata solo con
-> segnale SIMULATO; gioco a due giocatori richiesto dalla scheda NON ancora implementato.**
-> Il dettaglio, requisito per requisito, e' in [`docs/03-stato-attuale.md`](docs/03-stato-attuale.md).
+> **Stato (24 dicembre 2026): il gioco richiesto esiste nella versione web, "La talpa" (W1.0), e si gioca anche
+> senza sensore o con un sensore che funziona male.** Per provarlo: `python3 -m neurocontroller serve`, poi
+> `http://localhost:8765/`. Il sensore EEG vero e' stato provato una sola volta, con segnale molto disturbato.
+> Il gioco GameMaker degli studenti resta un prototipo della catena sensore -> gioco.
+> Dettagli: [`web/05-talpa-w0.md`](web/05-talpa-w0.md) e [`docs/03-stato-attuale.md`](docs/03-stato-attuale.md).
 
 ## Cos'e' il gioco richiesto
 
