@@ -9,6 +9,7 @@
 | **WD-3** | La **pulizia del segnale** (disturbi di palpebre, mascella, rete, contatto) e' un requisito di prima classe, non un'aggiunta finale. | Documento `03-pulizia-del-segnale.md`; la tappa W1 non si chiude senza la validazione descritta li'. |
 | **WD-4** | (9 ottobre 2026) Si realizza la web app **con la talpa**, seguendo le richieste originali, con **database** che salva i dati di gioco di ognuno; il controller vero arriva dopo. | Piccolo **server locale** + SQLite sul computer; V-04 vale ancora (nessun dato esce); dettagli in `05-talpa-w0.md`. |
 | **WD-5** | (10 ottobre 2026, dopo la prima partita con il sensore vero) Partita e calibrazione **dimezzate** (5 minuti; blocchi da 30 s); **terreni a 5 livelli** (soffice, morbido, medio, duro, compatto) con stati intermedi di B; piu' ostacoli (roccia, masso, mobile, muro con varco) e **gemme**; musica di A con **al massimo 3 cursori** (ritmo, quante note, morbidezza del timbro), **senza percussioni nel rilassamento**, con **deriva** dei cursori per rendere piu' impegnativo il compito di A; **database orientato alla ricerca** (scheda anonima del partecipante, consenso, metadati del sensore, motivo dei disturbi). | Modifica R-01 (10 → 5 minuti) per richiesta esplicita del docente. Schema v2, app W0.2. Dettagli in `05-talpa-w0.md` e `06-dati-ricerca.md`. Il consenso e' obbligatorio per giocare con il sensore (V-07 resta). Il secondo parametro mentale e' **solo proposto** (`07`). |
+| **WD-6** | (24 dicembre 2026) Il gioco deve essere **giocabile anche se il sensore funziona male**, e piu' bello, semplice, intuitivo e completo. | Un **tasto** fa la parte della mente e subentra da solo quando il segnale e' sporco, assente o il profilo non e' affidabile (`core.js`: `Comando`); da soli o in due, tre difficolta', guida, telefono, gamepad, nuova grafica. App W1.0, schema v3. **V-11 vale ancora**: un segnale sporco pesa zero, e i punti di quel momento vengono dal tasto. **V-12 cambia forma**: un profilo non affidabile non ferma piu' la partita, ma il sensore non la guida. Le regole severe restano nell'opzione "Sensore senza l'aiuto del tasto", **l'unica da usare per la ricerca**. La deriva dei cursori (WD-5) vale solo con i tre cursori: di norma la musica e' automatica (da soli) o a un cursore (in due). |
 
 ## 2. Vincoli (V-xx)
 
@@ -57,7 +58,7 @@ I vincoli valgono per **qualunque** implementazione della versione web, anche sc
   (`03`, sezione 5), la partita **non assegna punti basati su quel segnale** e lo dice. In
   particolare un disturbo (mascella serrata) **non deve poter far salire il punteggio** (test
   anti-trucco, `03`, sezione 6).
-- **V-12 - Profilo non affidabile = niente partita con il sensore.** Come fa `neurocontroller live`
+- **V-12 - Profilo non affidabile = il sensore non guida** (riformulato da WD-6; con l'opzione "solo sensore" resta: niente partita). Come fa `neurocontroller live`
   (si rifiuta di partire con un profilo non affidabile): in questo caso restano disponibili le
   modalita' simulata e dimostrativa.
 - **V-13 - Ricalibrare a ogni sessione.** La stabilita' nel tempo non e' dimostrata

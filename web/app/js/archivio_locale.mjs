@@ -1,7 +1,7 @@
 // Archivio nel browser: stesso contratto del server locale (web/05-talpa-w0.md, sez. 5), per quando la pagina
 // e' pubblicata come sito statico e un server non c'e'. I dati restano nel browser di chi gioca (V-04):
 // si perdono se si cancellano i dati del sito; il CSV serve da copia.
-// Le regole di validazione sono le stesse di neurocontroller/server.py (schema v2): se ne cambia una, si cambiano entrambe
+// Le regole di validazione sono le stesse di neurocontroller/server.py (schema v3): se ne cambia una, si cambiano entrambe
 // (un test controlla che i nomi dei campi coincidano). Dizionario dei dati: web/06-dati-ricerca.md.
 
 const CODE = /^P\d{2,3}$/;
@@ -10,6 +10,11 @@ export const STATES = ['rilassato', 'concentrato', 'neutro', 'artefatto'];
 export const TERRAINS = ['soffice', 'morbido', 'medio', 'duro', 'compatto'];
 export const REASONS = ['', 'ampiezza', 'alta_freq', 'entrambi', 'vicino_soglia'];
 export const SENSOR_FORMATS = ['ascii', 'chords'];
+export const GAME_CHOICES = {
+  b_control: ['tasto', 'misto', 'sensore', 'computer'],
+  difficulty: ['facile', 'normale', 'difficile'],
+  music_mode: ['automatica', 'un-cursore', 'tre-cursori'],
+};
 export const PROFILE_LEVELS = ['affidabile', 'debole', 'non affidabile'];
 export const CONSENT_VERSION = '2026-10-10';
 export const PLAYER_CHOICES = {
@@ -21,18 +26,19 @@ export const PLAYER_CHOICES = {
   consent_by: ['persona', 'genitore_tutore'],
 };
 export const PLAYER_FIELDS = ['age_years', 'gender', 'handedness', 'gaming', 'music_training', 'education', 'consent', 'consent_by', 'consent_at', 'consent_version'];
-export const SERIES_COLS = ['t', 'depth_m', 'terrain', 'state', 'score_b', 'quality', 'coherence', 'tempo', 'density', 'softness', 'reason'];
+export const SERIES_COLS = ['t', 'depth_m', 'terrain', 'state', 'score_b', 'quality', 'coherence', 'tempo', 'density', 'softness', 'reason', 'sensor_weight'];
 export const GAME_REQUIRED = { duration_s: [0, 3600], depth_m: [0, 1e5], coherent_s: [0, 3600], incoherent_s: [0, 3600], neutral_s: [0, 3600],
   artifact_s: [0, 3600], quality_pct: [0, 100], score: [0, 1e7], gems: [0, 1e5], rocks_hit: [0, 1e5], seed: [0, 2 ** 53] };
 export const GAME_OPTIONAL = { duration_planned_s: [0, 3600], coherence_mean: [0, 1], turbo_s: [0, 3600], dubious_s: [0, 3600], artifact_amp_s: [0, 3600],
   artifact_hf_s: [0, 3600], tempo_mean: [0, 300], density_mean: [0, 1], softness_mean: [0, 1], percussion_pct: [0, 100], signal_fs_hz: [0, 1e5],
-  profile_dprime: [-100, 100], profile_accuracy: [0, 1], b_sleep_h: [0, 24], terrain_changes: [0, 1e5], sensor_baud: [0, 1e7], b_caffeine_3h: [0, 1], b_fatigue: [1, 5] };
-const OPTIONAL_INT = ['terrain_changes', 'sensor_baud', 'b_caffeine_3h', 'b_fatigue'];
+  profile_dprime: [-100, 100], profile_accuracy: [0, 1], b_sleep_h: [0, 24], terrain_changes: [0, 1e5], sensor_baud: [0, 1e7], b_caffeine_3h: [0, 1], b_fatigue: [1, 5], sensor_share_pct: [0, 100], n_people: [1, 2] };
+const OPTIONAL_INT = ['terrain_changes', 'sensor_baud', 'b_caffeine_3h', 'b_fatigue', 'n_people'];
 const OPTIONAL_TEXT = { app_version: 32, calib_protocol: 32 };
 export const GAME_COLS = ['id', 'played_at', 'player_a', 'player_b', 'source', 'seed', 'duration_s', 'depth_m', 'gems', 'rocks_hit', 'coherent_s',
   'incoherent_s', 'neutral_s', 'artifact_s', 'quality_pct', 'score', 'app_version', 'duration_planned_s', 'coherence_mean', 'turbo_s', 'dubious_s',
   'artifact_amp_s', 'artifact_hf_s', 'terrain_changes', 'tempo_mean', 'density_mean', 'softness_mean', 'percussion_pct', 'signal_fs_hz', 'sensor_format',
-  'sensor_baud', 'profile_level', 'profile_dprime', 'profile_accuracy', 'calib_protocol', 'b_sleep_h', 'b_caffeine_3h', 'b_fatigue'];
+  'sensor_baud', 'profile_level', 'profile_dprime', 'profile_accuracy', 'calib_protocol', 'b_sleep_h', 'b_caffeine_3h', 'b_fatigue',
+  'b_control', 'sensor_share_pct', 'n_people', 'difficulty', 'music_mode'];
 
 const err = (m) => { const e = new Error(m); throw e; };
 const ora = () => new Date().toISOString().slice(0, 19) + 'Z';
@@ -56,7 +62,7 @@ export class ArchivioLocale {
   // v1: 4 cursori (con 'chiaro' e 'acuto') e terreni a 2 livelli; si converte senza perdere le partite.
   _daV1(v1) {
     const players = v1.players.map((p) => { const o = { code: p.code, created_at: p.created_at }; for (const f of PLAYER_FIELDS) o[f] = f === 'consent' ? 0 : null; return o; });
-    const games = v1.games.map((g) => ({ ...g, series: (g.series || []).map((r) => [r[0], r[1], r[2], r[3], r[4], r[5], 0, r[6], r[8], Math.round((1 - r[7]) * 1000) / 1000, '']) }));
+    const games = v1.games.map((g) => ({ ...g, series: (g.series || []).map((r) => [r[0], r[1], r[2], r[3], r[4], r[5], 0, r[6], r[8], Math.round((1 - r[7]) * 1000) / 1000, '', null]) }));
     return { players, games, next: v1.next || games.length + 1 };
   }
   _save() {
@@ -139,6 +145,10 @@ export class ArchivioLocale {
     if (row.profile_level !== null && !PROFILE_LEVELS.includes(row.profile_level)) err('profile_level non valido');
     row.sensor_format = g.sensor_format == null ? null : g.sensor_format;
     if (row.sensor_format !== null && !SENSOR_FORMATS.includes(row.sensor_format)) err('sensor_format non valido');
+    for (const [k, ch] of Object.entries(GAME_CHOICES)) {
+      row[k] = g[k] == null ? null : g[k];
+      if (row[k] !== null && !ch.includes(row[k])) err('campo ' + k + ': uno tra ' + ch.join(', '));
+    }
     if (!Array.isArray(g.series) || g.series.length > 2000) err("'series' non valida");
     const series = g.series.map((s) => {
       if (!s || !TERRAINS.includes(s.terrain) || !STATES.includes(s.state)) err('riga di series non valida');
@@ -146,6 +156,7 @@ export class ArchivioLocale {
       return SERIES_COLS.map((c) => {
         if (c === 'terrain' || c === 'state') return s[c];
         if (c === 'reason') return s.reason === undefined ? '' : s.reason;
+        if (c === 'sensor_weight') { if (s[c] == null) return null; if (!(s[c] >= 0 && s[c] <= 1)) err('sensor_weight fuori intervallo'); return s[c]; }
         const v = c === 'coherence' && s[c] === undefined ? 0 : s[c];
         if (typeof v !== 'number' || !Number.isFinite(v)) err('riga di series non numerica');
         return v;
@@ -164,7 +175,7 @@ export class ArchivioLocale {
   }
   serie(id) {
     const g = this._load().games.find((x) => x.id === id);
-    return g ? g.series.map((r) => Object.fromEntries(SERIES_COLS.map((c, i) => [c, r[i]]))) : [];
+    return g ? g.series.map((r) => Object.fromEntries(SERIES_COLS.map((c, i) => [c, r[i] === undefined ? null : r[i]]))) : [];
   }
   // Una riga per partita, con la scheda anonima di A e di B (prefissi a_ e b_), come il server.
   csv() {

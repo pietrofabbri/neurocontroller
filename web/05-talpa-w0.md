@@ -1,12 +1,36 @@
-# 05 - La talpa (tappa W0): cosa esiste, come si usa, cosa manca
+# 05 - La talpa: cosa esiste, come si usa, cosa manca
 
-*Stato al 10 ottobre 2026 (app W0.2, schema database v2). **Implementato:** gioco a due (5 minuti, terreni a
-5 livelli, 5 tipi di ostacolo/premio), musica di A a 3 cursori con deriva, elaborazione del segnale con
-parita' verificata, database locale con scheda del partecipante e consenso (dizionario in `06`), **flusso del
-sensore via Web Serial con riconoscimento automatico di formato e baud**. Il 9-10/10/2026 la prima partita con
-il sensore **vero** e' stata giocata (vedi sez. 8): il flusso funziona, ma il **segnale e' risultato molto
-disturbato** (qualita' 45%). Il flusso e' provato in automatico **solo con una porta seriale finta**
-(`tools/prova_web_sensore.py`). Non implementato: gamepad, rilevatori di pulizia (`03`, sez. 4.2-4.4).*
+*Stato al 24 dicembre 2026 (**app W1.0**, schema database v3). La sezione 0 descrive la versione attuale; le
+sezioni 2-8 raccontano come ci si e' arrivati (W0.1 e W0.2, ottobre 2026) e **dove contraddicono la sezione 0
+vale la sezione 0**. Il sensore vero e' stato provato una volta sola (sez. 8, qualita' 45%): la W1.0 e' stata
+provata con porte seriali **finte**, non con l'EEG vero.*
+
+## 0. La versione W1.0 (WD-6)
+
+**Si gioca sempre.** La "mente" si comanda in tre modi:
+
+| Scelta | Che cosa succede |
+|---|---|
+| **Un tasto** | Spazio (o il tasto grande sul telefono, o A sul gamepad): premuto = concentrato, lasciato = rilassato, a piccoli colpi = a meta'. Nessun sensore. |
+| **Il sensore** | Quando il segnale e' pulito guida il sensore; quando e' sporco, tace, si stacca o il profilo non e' affidabile guida il tasto. Il passaggio e' automatico e graduale (circa un secondo) e la partita non si ferma. Un cartellino dice sempre chi sta guidando. |
+| **Il computer** | Persona simulata che segue la musica (SEGNALE SIMULATO sempre visibile, V-10). |
+
+- **Quanto pesa il sensore** (`core.js`: `Comando`, `pesoProfilo`): profilo affidabile 1, debole 0,5, non
+  affidabile 0; finestra scartata o dubbia 0; nessuna stima da 2 secondi 0.
+- **Solo sensore** (Classifica e dati, Opzioni per la ricerca): le regole di prima, segnale sporco = talpa ferma.
+- **Uno o due.** Da soli la musica segue il terreno. In due A guida e sceglie la musica con **un cursore**
+  (W/S); la musica giusta fa scavare fino al 10% piu' in fretta. I tre cursori con deriva sono un'opzione per la ricerca.
+- **Difficolta'** facile, normale, difficile (tolleranza, numero di ostacoli, stordimento); partite da 1, 2, 5 minuti.
+- **Novita' di gioco**: slancio (restando in sintonia si accelera fino al 30%), scudo che assorbe un urto, sei
+  zone in profondita', stelle, record, consiglio finale sul terreno piu' debole, pausa, effetti sonori.
+- **Guida** di circa un minuto in cinque lezioni ("Impara in un minuto").
+- **Comandi**: tastiera, tocco (si sterza trascinando), gamepad (con due, il secondo e' di B).
+
+**Prove automatiche** (Chromium, facoltative, richiedono Playwright):
+`tools/prova_web_sensore.py` recita otto sensori finti (buono, testo a 9600 baud, debole, inutile, sporco,
+staccato a meta' partita, che salta il controllo, muto) e pretende che ogni partita finisca e si salvi;
+`tools/prova_web_e2e.py [--statico]` prova guida, partita in due, pausa, archivio, mente simulata e telefono.
+**Bilanciamento**: solo simulazioni con giocatori finti; va sentito con persone vere.
 
 ## 1. Come si avvia
 
@@ -44,6 +68,8 @@ in quale modo sta lavorando. Prova automatica di entrambi i modi: `tools/prova_w
 
 ## 2c. Il sensore (W1b, prima versione)
 
+*(Dalla W1.0 il profilo non affidabile non blocca piu' la partita: vedi sez. 0.)*
+
 Si sceglie "Sensore EEG (USB)" (solo Chrome/Edge su computer, da `localhost` o https). Passi, in `sensore.mjs`:
 
 1. **Avviso** (V-07, V-08): batteria (il browser dice se il computer e' in carica: in tal caso blocca),
@@ -72,7 +98,7 @@ Limiti: il Python (`sources.py`) legge ora **sia** le righe ASCII **sia** i pacc
 esistono (`03`); formato del firmware e 250 Hz non sono verificati; la musica esce dagli altoparlanti del
 computer (cavi vicini agli elettrodi possono disturbare). `?calib=12` accorcia i blocchi **solo per le prove**.
 
-## 3. Il gioco (R-01 ... R-07), come e' dal 10/10/2026
+## 3. Il gioco (R-01 ... R-07), come era nella W0.2 (10/10/2026)
 
 Modifiche richieste dal docente il 10/10/2026 dopo la prima prova con il sensore: durata e calibrazione
 **dimezzate**, piu' ostacoli, **terreni intermedi**, musica rifatta, piu' impegno per A. (R-01 originale: 10
@@ -125,7 +151,7 @@ classificatore (media di 3, margine 0,25) -> `{stato, punteggio, qualita'}` -> g
 
 ## 5. Dati salvati (database)
 
-Schema **v2** (10/10/2026), con migrazione automatica da v1 (copia di sicurezza `giochi.sqlite3.v1.bak`; le
+Schema **v3** (24/12/2026: chi comandava, quota del sensore, difficolta', musica, numero di persone; copia di sicurezza `.v2.bak`). La **v2** (10/10/2026) aveva la migrazione automatica da v1 (copia di sicurezza `giochi.sqlite3.v1.bak`; le
 vecchie partite restano, il timbro `softness` = 1 − vecchia luminosita', i vecchi giocatori risultano senza
 consenso). Tre tabelle: `players` (scheda anonima: eta', genere, mano, videogiochi, musica, contesto,
 **consenso**), `games` (una riga per partita: risultato, coerenza, disturbi per motivo, musica media, metadati del
@@ -149,6 +175,7 @@ il segnale grezzo **non** si archivia. **Dizionario completo, definizioni, limit
 | `web/07-secondo-parametro-mentale.md` | proposta del secondo parametro controllabile con la mente |
 | `web/app/js/serial.mjs`, `quality.mjs`, `sensore.mjs` | sensore: Web Serial, controllo del segnale, flusso di calibrazione |
 | `tools/prova_web_sensore.py` | prova del flusso del sensore con porta seriale finta (facoltativa) |
+| `web/app/js/ingressi.mjs`, `archivio_ui.mjs`, `web/app/font/` | tastiera, tocco e gamepad; finestra classifica e dati; caratteri (licenze in `third_party/font/`) |
 | `web/app/js/main.mjs`, `view.mjs`, `api.mjs`, `archivio_locale.mjs` | schermate, disegno, archivio (server o browser) |
 | `web/app/test/` | prove Node (`node --test web/app/test/*.test.*js`) |
 | `tools/prova_web_e2e.py` | partita lampo nel browser (richiede Playwright, facoltativo) |
@@ -159,8 +186,8 @@ il segnale grezzo **non** si archivia. **Dizionario completo, definizioni, limit
    frequenza misurata, esito del controllo e della calibrazione; scaricare la registrazione per analizzarla.
 2. **Validazione della pulizia (W1c):** rilevatori di battiti, salti, raffiche (`03`, sez. 4) e
    protocollo a blocchi (sez. 6). **Senza questa, con il sensore vero il gioco non e' affidabile.**
-3. **Controller di A (gamepad)** e, se serve, i "due gruppi di comandi" di R-03 (`WD-G`).
-4. Audio di eventi (urto, gemma, cambio terreno).
+3. ~~Controller di A (gamepad)~~ fatto nella W1.0, provato solo con un gamepad finto. Se serve, i "due gruppi di comandi" di R-03 (`WD-G`).
+4. ~~Audio di eventi~~ fatto nella W1.0.
 5. Giudizio di sessione (`03`, sez. 3, L3): sospendere i punti se il segnale pulito scende sotto il 60%.
 
 

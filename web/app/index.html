@@ -2,228 +2,206 @@
 <html lang="it">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Neurocontroller · La talpa</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1d1528">
+<title>La talpa · Neurocontroller</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header class="top">
-  <h1>⛏️ La talpa <small>neurocontroller</small></h1>
-  <span id="badge-sim" class="badge sim" title="Il segnale di B non è EEG vero">SEGNALE SIMULATO</span>
-</header>
+<canvas id="mondo" aria-label="La talpa che scava sotto terra"></canvas>
 
-<main>
-<!-- ============ HOME ============ -->
-<section id="home" class="screen">
-  <div class="cols">
-    <div class="card">
-      <h2>Nuova partita</h2>
-      <p class="muted">Due giocatori, un solo obiettivo: far scendere la talpa il più in profondità in 5 minuti.
-        <b>A</b> guida la talpa e sceglie la musica. <b>B</b> ascolta e prova a rilassarsi o a concentrarsi, secondo il terreno.</p>
-      <div class="row">
-        <label>Giocatore A <small>(guida + musica)</small>
-          <select id="selA"></select></label>
-        <button id="newA" class="small" type="button">+ nuovo</button>
-        <button id="schedaA" class="small" type="button" title="Scheda del partecipante e consenso">scheda</button>
-      </div>
-      <div class="row">
-        <label>Giocatore B <small>(la sua mente scava)</small>
-          <select id="selB"></select></label>
-        <button id="newB" class="small" type="button">+ nuovo</button>
-        <button id="schedaB" class="small" type="button" title="Scheda del partecipante e consenso">scheda</button>
-      </div>
-      <label>Chi dà il segnale di B?
-        <select id="sorgente">
-          <option value="tipica">Persona simulata · tipica (reagisce alla musica)</option>
-          <option value="debole">Persona simulata · poco reattiva</option>
-          <option value="nulla">Persona simulata · che non reagisce</option>
-          <option value="manuale">Tastiera: B gioca con Z (rilassa) e X (concentra)</option>
-          <option value="sensore" id="opt-sensore" disabled>Sensore EEG (USB) · serve Chrome o Edge</option>
-        </select></label>
-      <label>Durata
-        <select id="durata"><option value="20">Prova lampo · 20 secondi</option><option value="60">Prova · 1 minuto</option><option value="300" selected>Partita · 5 minuti</option></select></label>
-      <details class="note" id="condizioni"><summary>Come sta B oggi (facoltativo, utile per la ricerca)</summary>
-        <div class="row wrap">
-          <label>Ore di sonno stanotte <input id="c-sonno" type="number" min="0" max="24" step="0.5" placeholder="es. 7"></label>
-          <label>Caffè o tè forte nelle ultime 3 ore
-            <select id="c-caffe"><option value="">non lo dico</option><option value="1">sì</option><option value="0">no</option></select></label>
-          <label>Stanchezza ora
-            <select id="c-stanchezza"><option value="">non lo dico</option><option value="1">1 · riposato</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5 · molto stanco</option></select></label>
-        </div>
-        <p class="muted">Niente dati sanitari: solo abitudini del giorno. Si salvano con la partita di B.</p>
-      </details>
-      <button id="avvia" class="primary" type="button">▶ Inizia</button>
-      <p id="home-msg" class="msg" role="status"></p>
-      <p id="modo" class="msg" hidden></p>
-      <details class="note"><summary>Cosa significa tutto questo (leggere prima di usare il sensore)</summary>
-        <ul>
-          <li>Lo stato di B è una <b>stima</b> fatta da un sensore economico. È un esperimento per capire cosa possiamo e cosa non possiamo misurare. <b>Non è un dispositivo medico.</b></li>
-          <li>Finché la scritta <b>SEGNALE SIMULATO</b> è accesa, nessun cervello è misurato: un programma finge di essere B.</li>
-          <li>Con il sensore vero: per i minorenni conviene avere il consenso di chi ne ha la responsabilità (la scuola decide come); si può smettere in qualsiasi momento; computer <b>a batteria</b>, scollegato dal caricatore; seguire le istruzioni del produttore; elettrodi solo su pelle integra.</li>
-          <li>Se il segnale è sporco (occhi chiusi forte, mascella, cavo mosso) la talpa <b>non</b> prende punti: stringere i denti non fa vincere.</li>
-          <li>Si usano solo codici (P01, P02…), mai nomi. I dati restano su questo computer.</li>
-          <li>La <b>scheda</b> del giocatore (età, genere, mano, abitudini di gioco e di musica) è <b>facoltativa</b>: si può giocare e calibrare anche senza compilarla, ma i dati serviranno meno alla ricerca. Solo risposte a scelta, nessun dato sanitario.</li>
-        </ul></details>
-    </div>
+<!-- ============ INIZIO ============ -->
+<main id="home" class="screen">
+  <form id="scelte" class="pannello">
+    <h1>La talpa</h1>
+    <p class="sotto">Scava più a fondo che puoi. Tu eviti le rocce, la mente dà la forza.</p>
 
-    <div class="card">
-      <h2>Classifica</h2>
-      <ol id="classifica" class="lista"></ol>
-      <h2>Ultime partite <small id="storico-chi"></small></h2>
-      <ul id="storico" class="lista"></ul>
-      <div class="row wrap">
-        <a id="csv" class="btnlink" href="/api/export.csv" download="partite-talpa.csv">⬇ Scarica tutte le partite (CSV)</a>
-        <a id="csv-serie" class="btnlink" href="/api/export-series.csv" download="serie-talpa.csv">⬇ Scarica le serie (CSV)</a>
-      </div>
-      <details class="note"><summary>Gestione dei giocatori</summary>
-        <div class="row"><select id="selDel"></select><button id="del" class="small danger" type="button">Cancella giocatore e le sue partite</button></div>
-        <p class="muted">La cancellazione toglie dal database anche le partite in cui compare.</p>
-      </details>
-    </div>
-  </div>
-</section>
+    <fieldset><legend>Quanti siete?</legend><div class="seg">
+      <label><input type="radio" name="persone" value="1" checked><span>Uno</span></label>
+      <label><input type="radio" name="persone" value="2"><span>Due</span></label>
+    </div></fieldset>
+    <fieldset><legend>Con che cosa si comanda la mente?</legend><div class="seg">
+      <label><input type="radio" name="mente" value="tasto" checked><span>Un tasto</span></label>
+      <label id="l-sensore"><input type="radio" name="mente" value="sensore"><span>Il sensore</span></label>
+      <label><input type="radio" name="mente" value="computer"><span>Il computer</span></label>
+    </div><p id="spiega" class="nota"></p></fieldset>
+    <fieldset><legend>Durata</legend><div class="seg">
+      <label><input type="radio" name="durata" value="60"><span>1 min</span></label>
+      <label><input type="radio" name="durata" value="120" checked><span>2 min</span></label>
+      <label><input type="radio" name="durata" value="300"><span>5 min</span></label>
+    </div></fieldset>
+    <fieldset><legend>Difficoltà</legend><div class="seg">
+      <label><input type="radio" name="difficolta" value="facile"><span>Facile</span></label>
+      <label><input type="radio" name="difficolta" value="normale" checked><span>Normale</span></label>
+      <label><input type="radio" name="difficolta" value="difficile"><span>Difficile</span></label>
+    </div></fieldset>
 
-<!-- ============ SENSORE ============ -->
-<section id="sensore" class="screen" hidden>
-  <div class="card wide">
-    <h2>Collega il sensore di B</h2>
-    <div class="box warn">
-      <b>Prima di mettere il sensore</b>
-      <ul>
-        <li>Il computer deve essere <b>a batteria</b>, <b>scollegato dal caricatore</b> (e lontano da cavi di rete). <span id="s-batt" class="muted"></span></li>
-        <li>Segui le istruzioni del produttore del sensore. Elettrodi solo su pelle integra.</li>
-        <li>Se B è minorenne conviene avere il <b>consenso</b> di chi ne ha la responsabilità. Si può interrompere in qualsiasi momento.</li>
-        <li>È un esperimento: lo stato di B è una <b>stima</b>, non una misura medica.</li>
-      </ul>
-      <label class="inline"><input id="s-ok" type="checkbox"> Ho letto e va bene (batteria, consenso, istruzioni del produttore)</label>
+    <div class="azioni">
+      <button id="avvia" class="primario" type="button">Gioca</button>
+      <button id="guida" type="button">Impara a giocare</button>
     </div>
-    <label class="inline">Canale del sensore sull'Arduino
-      <select id="s-canale"><option value="0" selected>A0</option><option value="1">A1</option><option value="2">A2</option><option value="3">A3</option><option value="4">A4</option><option value="5">A5</option></select></label>
-    <div class="row wrap">
-      <button id="s-collega" class="primary" type="button" disabled>1 · Collega l'Arduino</button>
-      <span id="s-conn" class="muted"></span>
-    </div>
-    <div id="s-check" class="box" hidden></div>
-    <div id="s-calib" class="box" hidden>
-      <h3 id="s-blocco"></h3>
-      <p id="s-istr"></p>
-      <div id="s-punto" class="punto">+</div>
-      <div class="bar"><i id="s-barra"></i></div>
-      <p id="s-tempo" class="muted"></p>
-    </div>
-    <div id="s-esito" class="box" hidden></div>
-    <canvas id="s-scope" width="480" height="110" hidden></canvas>
-    <div class="row wrap">
-      <button id="s-calibra" type="button" hidden>2 · Calibra (circa 3 minuti)</button>
-      <button id="s-gioca" class="primary" type="button" hidden>▶ Gioca con il sensore</button>
-      <button id="s-live" type="button" hidden>Vista dal vivo (senza gioco)</button>
-      <button id="s-scarica" type="button" hidden>⬇ Scarica la registrazione</button>
-      <button id="s-esci" type="button">Esci</button>
-    </div>
-    <p id="s-msg" class="msg" role="status"></p>
-  </div>
-</section>
+    <p id="record" class="nota"></p>
+    <p id="home-msg" class="msg" role="status"></p>
+    <nav class="piccoli">
+      <button id="apri-archivio" type="button">Classifica e dati</button>
+      <button id="apri-aiuto" type="button">Informazioni sul sensore</button>
+    </nav>
+  </form>
+</main>
 
 <!-- ============ PARTITA ============ -->
 <section id="gioco" class="screen" hidden>
-  <div class="gamegrid">
-    <div class="stage">
-      <canvas id="mondo" width="720" height="560" aria-label="La talpa e il terreno"></canvas>
-      <div id="overlay" class="overlay" hidden></div>
-    </div>
-    <aside class="panel">
-      <div class="hud">
-        <div><span class="k">Tempo</span><b id="h-tempo">5:00</b></div>
-        <div><span class="k">Profondità</span><b id="h-prof">0.0 m</b></div>
-        <div><span class="k">Punti</span><b id="h-punti">0</b></div>
-        <div><span class="k">Gemme</span><b id="h-gemme">0</b></div>
-      </div>
-      <div class="box">
-        <div class="k">Terreno ora</div><b id="h-terreno">—</b> <span id="h-livello" class="muted"></span>
-        <div class="k">B deve essere</div><b id="h-richiesto">—</b>
-        <div class="k" id="h-prossimo"></div>
-      </div>
-      <div class="box">
-        <div class="k">Stato di B (stima)</div><b id="h-stato">—</b>
-        <div class="meter"><i id="m-score"></i><u></u></div>
-        <div class="k">rilassato ◂ ▸ concentrato</div>
-        <div class="k">Segnale: <b id="h-qualita">—</b></div>
-        <div class="k">Coerenza: <b id="h-coerenza">0%</b></div>
-        <div class="bar"><i id="m-coer"></i></div>
-      </div>
-      <div class="box">
-        <div class="k">🎵 Musica per B (solo tu, A)</div>
-        <label>Ritmo <span id="v-tempo"></span><input id="r-tempo" type="range" min="60" max="140" step="1"></label>
-        <label>Quante note <span id="v-densita"></span><input id="r-densita" type="range" min="0" max="1" step="0.01"></label>
-        <label>Suono morbido <span id="v-morbidezza"></span><input id="r-morbidezza" type="range" min="0" max="1" step="0.01"></label>
-        <div class="k">Percussioni: <b id="v-perc">assenti</b></div>
-        <label class="inline"><input id="vol" type="range" min="0" max="1" step="0.05" value="0.5"> volume</label>
-      </div>
-      <details class="box" id="cofano"><summary>Sotto il cofano</summary>
-        <canvas id="scope" width="240" height="110"></canvas>
-        <div class="k">E = <span id="c-E">—</span> · rumore <span id="c-rms">—</span> · muscoli <span id="c-hf">—</span></div>
-      </details>
-      <p class="keys">
-        <b>A</b>: ← → guida · ↓ / spazio scavo veloce (più rischio)<br>
-        Musica: Q/A ritmo · W/S note · E/D morbido (i cursori scivolano da soli: tienili dove serve a B)<br>
-        <span id="keys-b">B simulato: Z rilassa · X concentra · J mascella (prova)</span><br>
-        Esc: interrompi
-      </p>
-    </aside>
+  <div class="hud-alto">
+    <div class="valore"><b id="h-prof">0 m</b><span id="h-zona"></span></div>
+    <div class="valore centro"><b id="h-tempo">2:00</b></div>
+    <div class="valore destra"><b><i class="gemma" aria-hidden="true"></i><span id="h-gemme">0</span></b><span id="h-scudo" hidden>scudo pronto</span></div>
+    <button id="b-pausa" class="tondo" type="button" aria-label="Pausa"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M7 4h4v16H7zM13 4h4v16h-4z" fill="currentColor"/></svg></button>
   </div>
+  <p id="consiglio" class="consiglio"><span id="h-terreno"></span><b id="h-richiesto"></b></p>
+  <div id="badge-sim" class="cartellino" hidden>SEGNALE SIMULATO</div>
+  <div id="sensore-chip" class="cartellino" hidden><i></i><span id="sensore-testo"></span></div>
+  <div id="annuncio" class="annuncio" role="status"></div>
+  <div class="basso">
+    <button id="t-turbo" class="tocco" type="button">Più veloce</button>
+    <button id="t-mente" class="tocco grande" type="button">Tieni premuto</button>
+  </div>
+  <div id="musica" class="musica" hidden>
+    <span class="titolo">Musica per B</span>
+    <div id="mus-uno"><input id="r-energia" type="range" min="0" max="1" step="0.01" aria-label="Musica: da calma a energia"><div class="estremi"><span>calma <kbd>S</kbd></span><span><kbd>W</kbd> energia</span></div></div>
+    <div id="mus-tre" hidden>
+      <label>Ritmo <kbd>Q</kbd><kbd>A</kbd> <span id="v-tempo"></span><input id="r-tempo" type="range" min="60" max="140" step="1"></label>
+      <label>Quante note <kbd>W</kbd><kbd>S</kbd> <span id="v-densita"></span><input id="r-densita" type="range" min="0" max="1" step="0.01"></label>
+      <label>Morbida <kbd>E</kbd><kbd>D</kbd> <span id="v-morbidezza"></span><input id="r-morbidezza" type="range" min="0" max="1" step="0.01"></label>
+    </div>
+    <span id="mus-esito" class="nota"></span>
+  </div>
+  <details id="cofano" class="cofano" hidden><summary>Segnale</summary><canvas id="scope" width="280" height="150"></canvas><p class="nota">E <span id="c-E">–</span> · rumore <span id="c-rms">–</span> · muscoli <span id="c-hf">–</span></p></details>
+  <div id="overlay" class="velo" hidden><div id="overlay-testo" class="scheda"></div></div>
+  <div id="pausa" class="velo" hidden><div class="scheda">
+    <h2>Pausa</h2>
+    <label>Volume <input id="vol" type="range" min="0" max="1" step="0.05" value="0.5"></label>
+    <dl class="comandi">
+      <dt><kbd>←</kbd><kbd>→</kbd></dt><dd>guida la talpa</dd>
+      <dt><kbd>Spazio</kbd></dt><dd>tieni premuto: concentrato; lascia: rilassato</dd>
+      <dt><kbd>↓</kbd></dt><dd>scava più veloce, ma un urto costa di più</dd>
+      <dt><kbd>W</kbd><kbd>S</kbd></dt><dd>musica più energica o più calma (in due)</dd>
+    </dl>
+    <div class="azioni"><button id="p-continua" class="primario" type="button">Continua</button><button id="p-esci" type="button">Esci senza salvare</button></div>
+  </div></div>
 </section>
+
+<!-- ============ SENSORE ============ -->
+<section id="sensore" class="screen scorre" hidden><div class="pannello largo">
+  <h2>Prepara il sensore</h2>
+  <p class="sotto">Se il segnale va e viene si gioca lo stesso: quando non è pulito, comanda il tasto.</p>
+  <div class="riquadro">
+    <ul>
+      <li>Computer <b>a batteria</b>, scollegato dal caricatore e lontano da cavi di rete. <span id="s-batt"></span></li>
+      <li>Elettrodi solo su pelle integra, come dicono le istruzioni del produttore.</li>
+      <li>Se B è minorenne serve il consenso di chi ne ha la responsabilità. Si può smettere in qualsiasi momento.</li>
+      <li>Lo stato di B è una stima fatta con un sensore economico: non è una misura medica.</li>
+    </ul>
+    <label class="spunta"><input id="s-ok" type="checkbox"> Ho letto e va bene</label>
+  </div>
+  <div class="riga">
+    <button id="s-collega" class="primario" type="button" disabled>Collega l'Arduino</button>
+    <label class="inline">Canale <select id="s-canale"><option value="0" selected>A0</option><option value="1">A1</option><option value="2">A2</option><option value="3">A3</option><option value="4">A4</option><option value="5">A5</option></select></label>
+    <span id="s-conn" class="nota"></span>
+  </div>
+  <div id="s-check" class="riquadro" hidden></div>
+  <div id="s-calib" class="riquadro" hidden>
+    <h3 id="s-blocco"></h3><p id="s-istr"></p><div id="s-punto" class="punto">+</div><div class="barra"><i id="s-barra"></i></div><p id="s-tempo" class="nota"></p>
+  </div>
+  <div id="s-esito" class="riquadro" hidden></div>
+  <canvas id="s-scope" width="560" height="150" hidden></canvas>
+  <div class="riga">
+    <button id="s-calibra" type="button" hidden>Calibra (3 minuti)</button>
+    <button id="s-gioca" class="primario" type="button" hidden>Gioca</button>
+    <button id="s-live" type="button" hidden>Guarda il segnale</button>
+    <button id="s-scarica" type="button" hidden>Scarica la registrazione</button>
+    <button id="s-esci" type="button">Torna all'inizio</button>
+  </div>
+  <p id="s-msg" class="msg" role="status"></p>
+</div></section>
 
 <!-- ============ FINE ============ -->
-<section id="fine" class="screen" hidden>
-  <div class="card wide">
-    <h2 id="f-titolo">Partita finita</h2>
-    <div class="hud big">
-      <div><span class="k">Profondità</span><b id="f-prof">—</b></div>
-      <div><span class="k">Punti</span><b id="f-punti">—</b></div>
-      <div><span class="k">Coerenza media</span><b id="f-coer">—</b></div>
-      <div><span class="k">Ostacoli urtati</span><b id="f-urti">—</b></div>
-      <div><span class="k">Gemme</span><b id="f-gemme">—</b></div>
-    </div>
-    <canvas id="riepilogo" width="720" height="180"></canvas>
-    <p id="f-dettagli" class="muted"></p>
-    <p id="f-salvataggio" class="msg" role="status"></p>
-    <div class="row wrap">
-      <button id="f-ancora" class="primary" type="button">↺ Un'altra partita</button>
-      <button id="f-riprova" type="button" hidden>Riprova a salvare</button>
-      <button id="f-raw" type="button" hidden>⬇ Scarica il segnale grezzo di questa sessione</button>
-      <button id="f-home" type="button">Torna all'inizio</button>
-    </div>
-  </div>
-</section>
-</main>
+<section id="fine" class="screen scorre" hidden><div class="pannello largo">
+  <div id="f-stelle" class="stelle" role="img"></div>
+  <h2 id="f-titolo"></h2>
+  <p id="f-record" class="sotto"></p>
+  <dl class="numeri">
+    <div><dt>Punti</dt><dd id="f-punti"></dd></div><div><dt>In sintonia</dt><dd id="f-coer"></dd></div>
+    <div><dt>Gemme</dt><dd id="f-gemme"></dd></div><div><dt>Urti</dt><dd id="f-urti"></dd></div>
+    <div id="f-quota-riga" hidden><dt>Guida del sensore</dt><dd id="f-quota"></dd></div>
+  </dl>
+  <canvas id="riepilogo" aria-label="La discesa: i colori sono i terreni, le barre in basso la sintonia"></canvas>
+  <p id="f-consiglio" class="consiglio-fine"></p>
+  <div class="azioni"><button id="f-ancora" class="primario" type="button">Ancora</button><button id="f-home" type="button">Cambia partita</button></div>
+  <p id="f-salvataggio" class="msg" role="status"></p>
+  <button id="f-riprova" type="button" hidden>Riprova a salvare</button>
+  <details id="f-altro"><summary>Tutti i dettagli</summary><p id="f-dettagli" class="nota"></p><button id="f-raw" type="button" hidden>Scarica il segnale grezzo</button></details>
+</div></section>
 
-<!-- ============ SCHEDA DEL PARTECIPANTE ============ -->
-<dialog id="scheda" aria-labelledby="sc-titolo">
-  <form method="dialog" id="sc-form">
-    <h2 id="sc-titolo">Scheda di <span id="sc-codice"></span></h2>
-    <p class="muted">Solo risposte a scelta, tutte facoltative, consenso compreso: non serve compilarla per giocare. Nessun nome, nessun dato sanitario. I dati restano su questo computer e si possono cancellare in qualsiasi momento (Gestione dei giocatori).</p>
-    <div class="row wrap">
-      <label>Età (anni) <input id="sc-eta" type="number" min="5" max="99" step="1"></label>
-      <label>Genere <select id="sc-genere"><option value="">—</option><option value="donna">donna</option><option value="uomo">uomo</option><option value="altro">altro</option><option value="nd">preferisco non dirlo</option></select></label>
-      <label>Mano che usa di più <select id="sc-mano"><option value="">—</option><option value="destra">destra</option><option value="sinistra">sinistra</option><option value="ambidestra">ambidestra</option><option value="nd">preferisco non dirlo</option></select></label>
-    </div>
-    <div class="row wrap">
-      <label>Videogiochi <select id="sc-gaming"><option value="">—</option><option value="mai">mai</option><option value="1-3h">1–3 ore a settimana</option><option value="4-10h">4–10 ore</option><option value="oltre10h">oltre 10 ore</option><option value="nd">preferisco non dirlo</option></select></label>
-      <label>Musica (studio di uno strumento) <select id="sc-musica"><option value="">—</option><option value="nessuna">nessuno</option><option value="meno2">meno di 2 anni</option><option value="2-5">2–5 anni</option><option value="oltre5">oltre 5 anni</option><option value="nd">preferisco non dirlo</option></select></label>
-      <label>Scuola o lavoro <select id="sc-studio"><option value="">—</option><option value="medie">scuola media</option><option value="superiori">scuola superiore</option><option value="universita">università</option><option value="lavoro">lavoro</option><option value="altro">altro</option><option value="nd">preferisco non dirlo</option></select></label>
-    </div>
-    <fieldset class="box">
-      <legend>Consenso</legend>
-      <label class="inline"><input id="sc-consenso" type="checkbox"> Ho spiegato cosa si misura e come si usano i dati (solo in forma anonima, per capire se e come funziona il gioco); si può smettere in qualsiasi momento.</label>
-      <label>Il consenso è dato da
-        <select id="sc-da"><option value="persona">la persona stessa (maggiorenne)</option><option value="genitore_tutore">un genitore o tutore (minorenne)</option></select></label>
-      <p id="sc-stato" class="muted"></p>
-    </fieldset>
-    <p id="sc-msg" class="msg" role="status"></p>
-    <div class="row wrap"><button id="sc-salva" class="primary" type="submit" value="salva">Salva</button><button id="sc-annulla" type="button">Chiudi</button></div>
-  </form>
+<!-- ============ CLASSIFICA E DATI ============ -->
+<dialog id="archivio">
+  <header><h2>Classifica e dati</h2><button class="chiudi" type="button" aria-label="Chiudi">✕</button></header>
+  <div class="riga"><h3>Le discese migliori</h3><label class="inline">durata <select id="cl-durata"><option value="">tutte</option><option value="60">1 minuto</option><option value="120">2 minuti</option><option value="300">5 minuti</option></select></label></div>
+  <ol id="classifica" class="lista"></ol>
+  <h3>Chi gioca</h3>
+  <p class="nota">Solo codici, mai nomi. Da soli conta il primo.</p>
+  <div class="riga"><label>Guida (A) <select id="selA"></select></label><button id="schedaA" type="button">Scheda</button><label>Mente (B) <select id="selB"></select></label><button id="schedaB" type="button">Scheda</button><button id="nuovo" type="button">Nuovo codice</button></div>
+  <h3>Ultime partite <small id="storico-chi"></small></h3>
+  <ul id="storico" class="lista"></ul>
+  <div class="riga"><a id="csv" class="bottone" href="/api/export.csv" download="partite-talpa.csv">Scarica le partite (CSV)</a><a id="csv-serie" class="bottone" href="/api/export-series.csv" download="serie-talpa.csv">Scarica le serie (CSV)</a></div>
+  <p id="modo" class="nota" hidden></p>
+  <details id="avanzate"><summary>Opzioni per la ricerca</summary>
+    <label class="spunta"><input id="o-tre" type="checkbox"> Musica con tre cursori che scivolano da soli (ritmo, note, morbidezza)</label>
+    <label class="spunta"><input id="o-severo" type="checkbox"> Sensore senza l'aiuto del tasto: se il segnale è sporco la talpa si ferma, e serve un profilo affidabile</label>
+    <label>Quando la mente è del computer, reagisce alla musica <select id="o-persona"><option value="tipica">bene</option><option value="debole">poco</option><option value="nulla">per niente</option></select></label>
+    <fieldset id="condizioni"><legend>Come sta B oggi (facoltativo)</legend><div class="riga">
+      <label>Ore di sonno <input id="c-sonno" type="number" min="0" max="24" step="0.5"></label>
+      <label>Caffè o tè forte nelle ultime 3 ore <select id="c-caffe"><option value="">non lo dico</option><option value="1">sì</option><option value="0">no</option></select></label>
+      <label>Stanchezza <select id="c-stanchezza"><option value="">non lo dico</option><option value="1">1 · riposato</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5 · molto stanco</option></select></label>
+    </div></fieldset>
+    <div class="riga"><label>Cancella un giocatore e le sue partite <select id="selDel"></select></label><button id="del" class="pericolo" type="button">Cancella</button></div>
+  </details>
+  <p id="arch-msg" class="msg" role="status"></p>
 </dialog>
+
+<dialog id="aiuto">
+  <header><h2>Informazioni sul sensore</h2><button class="chiudi" type="button" aria-label="Chiudi">✕</button></header>
+  <p>Il sensore EEG legge un segnale elettrico debolissimo sulla testa. Il gioco ne ricava una <b>stima</b>: più rilassato o più concentrato. È un esperimento per capire che cosa si può e che cosa non si può misurare con un sensore economico. <b>Non è un dispositivo medico.</b></p>
+  <ul>
+    <li><b>Quando il segnale è pulito</b>, guida il sensore: l'anello azzurro intorno all'indicatore è pieno.</li>
+    <li><b>Quando è disturbato</b> (movimento, mascella, cavo mosso) guida il tasto, e il gioco te lo dice. Stringere i denti non aiuta: il segnale sporco non conta.</li>
+    <li>A fine partita vedi per quanta parte del tempo ha guidato davvero il sensore.</li>
+    <li>Quando la mente è del computer compare <b>SEGNALE SIMULATO</b>: nessun cervello è misurato.</li>
+    <li>Il sensore si collega solo da Chrome o Edge su un computer. Tutto il resto funziona ovunque.</li>
+    <li>I dati restano su questo dispositivo, con codici al posto dei nomi. La scheda del giocatore è facoltativa.</li>
+  </ul>
+</dialog>
+
+<dialog id="scheda" aria-labelledby="sc-titolo"><form method="dialog" id="sc-form">
+  <h2 id="sc-titolo">Scheda di <span id="sc-codice"></span></h2>
+  <p class="nota">Tutto facoltativo, consenso compreso. Nessun nome, nessun dato sanitario. I dati restano su questo dispositivo e si possono cancellare.</p>
+  <div class="riga">
+    <label>Età <input id="sc-eta" type="number" min="5" max="99" step="1"></label>
+    <label>Genere <select id="sc-genere"><option value="">non risponde</option><option value="donna">donna</option><option value="uomo">uomo</option><option value="altro">altro</option><option value="nd">preferisco non dirlo</option></select></label>
+    <label>Mano che usa di più <select id="sc-mano"><option value="">non risponde</option><option value="destra">destra</option><option value="sinistra">sinistra</option><option value="ambidestra">ambidestra</option><option value="nd">preferisco non dirlo</option></select></label>
+    <label>Videogiochi <select id="sc-gaming"><option value="">non risponde</option><option value="mai">mai</option><option value="1-3h">1–3 ore a settimana</option><option value="4-10h">4–10 ore</option><option value="oltre10h">oltre 10 ore</option><option value="nd">preferisco non dirlo</option></select></label>
+    <label>Studio di uno strumento <select id="sc-musica"><option value="">non risponde</option><option value="nessuna">nessuno</option><option value="meno2">meno di 2 anni</option><option value="2-5">2–5 anni</option><option value="oltre5">oltre 5 anni</option><option value="nd">preferisco non dirlo</option></select></label>
+    <label>Scuola o lavoro <select id="sc-studio"><option value="">non risponde</option><option value="medie">scuola media</option><option value="superiori">scuola superiore</option><option value="universita">università</option><option value="lavoro">lavoro</option><option value="altro">altro</option><option value="nd">preferisco non dirlo</option></select></label>
+  </div>
+  <fieldset><legend>Consenso</legend>
+    <label class="spunta"><input id="sc-consenso" type="checkbox"> Ho spiegato che cosa si misura e come si usano i dati (solo in forma anonima, per capire se e come funziona il gioco); si può smettere in qualsiasi momento.</label>
+    <label>Lo dà <select id="sc-da"><option value="persona">la persona stessa (maggiorenne)</option><option value="genitore_tutore">un genitore o tutore (minorenne)</option></select></label>
+    <p id="sc-stato" class="nota"></p>
+  </fieldset>
+  <p id="sc-msg" class="msg" role="status"></p>
+  <div class="azioni"><button id="sc-salva" class="primario" type="button">Salva</button><button id="sc-annulla" type="button">Annulla</button></div>
+</form></dialog>
+
 <script src="js/core.js"></script>
 <script type="module" src="js/main.mjs"></script>
 </body>
