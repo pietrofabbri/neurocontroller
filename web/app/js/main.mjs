@@ -60,8 +60,10 @@ if (!sensoreDisponibile()) { const r = document.querySelector('input[value=senso
 for (const id of ['o-tre', 'o-severo']) { $(id).checked = memoria.leggi(id, false); $(id).onchange = () => memoria.scrivi(id, $(id).checked); }
 vol.value = memoria.leggi('volume', 0.5); vol.oninput = () => { S.music.setVolume(+vol.value); memoria.scrivi('volume', +vol.value); };
 
-$('scelte').onsubmit = async (e) => {
-  e.preventDefault(); msgHome('');
+// Un clic e non l'invio del modulo: dentro una cornice isolata (sandbox) l'invio e' vietato e non partirebbe nulla.
+$('scelte').onsubmit = (e) => e.preventDefault();
+$('avvia').onclick = async () => {
+  msgHome('');
   const mente = scegli('mente'), persone = +scegli('persone');
   S.conf = { persone, mente, durata: +(prova.get('durata') || scegli('durata')), difficolta: scegli('difficolta'), severo: $('o-severo').checked, persona: $('o-persona').value, tre: $('o-tre').checked };
   S.conf.musica = persone === 1 && mente !== 'computer' ? 'automatica' : S.conf.tre ? 'tre-cursori' : 'un-cursore';

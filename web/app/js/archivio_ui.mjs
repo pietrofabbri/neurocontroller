@@ -75,8 +75,8 @@ async function apri(c) {
 }
 $('schedaA').onclick = () => apri($('selA').value).catch(err); $('schedaB').onclick = () => apri($('selB').value).catch(err);
 $('sc-annulla').onclick = () => $('scheda').close();
-$('sc-form').onsubmit = async (e) => {
-  e.preventDefault();
+$('sc-form').onsubmit = (e) => { e.preventDefault(); $('sc-salva').click(); };
+$('sc-salva').onclick = async () => {
   const dati = { age_years: $('sc-eta').value === '' ? null : Number($('sc-eta').value), consent: $('sc-consenso').checked ? 1 : 0 };
   for (const [k, id] of Object.entries(CAMPI)) dati[k] = $(id).value || null;
   if (dati.consent) dati.consent_by = $('sc-da').value;
