@@ -20,6 +20,12 @@ export const PRESET = {                  // usati solo per l'avvio della partita
   neutro:   { tempo: 100, densita: 0.5,  morbidezza: 0.5 },
   energico: { tempo: 136, densita: 0.85, morbidezza: 0.1 },
 };
+/** Un solo cursore, da calma (0) a energia (1): muove insieme ritmo, note e timbro. */
+export const daEnergia = (e) => ({ tempo: 62 + 74 * e, densita: 0.15 + 0.75 * e, morbidezza: 0.9 - 0.8 * e });
+/** L'inverso, valido anche per i tre cursori: quanta energia ha la musica adesso, 0..1. */
+export const energiaDi = (p) => clamp((indiceFocus(p) - 0.084) / 0.8385, 0, 1);
+/** Quanto la musica e' giusta per un terreno (bersaglio -0,9..+0,9): 1 = giusta, 0 = lontana. */
+export const accordo = (p, bersaglio) => clamp(1 - Math.abs(energiaDi(p) - (bersaglio / 0.9 + 1) / 2) / 0.4, 0, 1);
 const SCALE = [0, 3, 5, 7, 10];               // La minore pentatonica (semitoni dalla tonica)
 const A2 = 110;
 const clamp = (x, lo, hi) => (x < lo ? lo : x > hi ? hi : x);
@@ -108,11 +114,27 @@ export class Music {
   }
   stop() {
     this.running = false; clearInterval(this.timer);
-    if (this.ctx) {
-      try { this.master.gain.setTargetAtTime(0, this.ctx.currentTime, 0.05); setTimeout(() => { try { this.padOsc.forEach((o) => o.stop()); this.ctx && this.ctx.close(); } catch (e) { /* gia' chiuso */ } }, 300); } catch (e) { /* gia' chiuso */ }
-    }
+    const c = this.ctx, osc = this.padOsc, m = this.master; this.ctx = this.filter = this.master = null;   // la partita dopo apre un contesto nuovo
+    if (c) { try { m.gain.setTargetAtTime(0, c.currentTime, 0.05); setTimeout(() => { try { osc.forEach((o) => o.stop()); c.close(); } catch (e) { /* gia' chiuso */ } }, 300); } catch (e) { /* gia' chiuso */ } }
   }
-  setVolume(v) { if (this.master) this.master.gain.value = v; }
+  setVolume(v) { this.volume = v; if (this.master) this.master.gain.value = v; }
+  pausa(si) { if (this.ctx && this.ctx.state !== 'closed') { if (si) this.ctx.suspend(); else this.ctx.resume(); } }
+  /** Suoni degli eventi: brevi e discreti, per non coprire la musica che arriva a B. */
+  effetto(tipo) {
+    if (!this.running || !this.ctx) return;
+    const c = this.ctx, t = c.currentTime;
+    const nota = (f, dt, dur, vol, onda = 'triangle', f2 = f) => {
+      const o = c.createOscillator(), g = c.createGain(); o.type = onda; o.frequency.setValueAtTime(f, t + dt); o.frequency.exponentialRampToValueAtTime(f2, t + dt + dur);
+      g.gain.setValueAtTime(0.0001, t + dt); g.gain.exponentialRampToValueAtTime(vol, t + dt + 0.008); g.gain.exponentialRampToValueAtTime(0.0001, t + dt + dur);
+      o.connect(g); g.connect(this.master); o.start(t + dt); o.stop(t + dt + dur + 0.03);
+    };
+    if (tipo === 'gemma') { nota(880, 0, 0.12, 0.16); nota(1318.5, 0.08, 0.22, 0.16); }
+    else if (tipo === 'scudo') { nota(440, 0, 0.14, 0.14); nota(659, 0.09, 0.14, 0.14); nota(880, 0.18, 0.25, 0.14); }
+    else if (tipo === 'scudo-rotto') nota(1200, 0, 0.35, 0.16, 'triangle', 300);
+    else if (tipo === 'urto') { nota(170, 0, 0.3, 0.35, 'sine', 50); nota(90, 0.02, 0.22, 0.12, 'square', 45); }
+    else if (tipo === 'zona') [440, 523, 659, 880].forEach((f, i) => nota(f, i * 0.11, 0.4, 0.1));
+    else if (tipo === 'fine') [659, 523, 440].forEach((f, i) => nota(f, i * 0.16, 0.5, 0.12));
+  }
   _schedule() {
     const stepDur = 60 / this.p.tempo / 2;                           // crome
     while (this.next < this.ctx.currentTime + 0.12) {

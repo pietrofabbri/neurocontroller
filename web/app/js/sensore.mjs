@@ -18,6 +18,7 @@ const TRIM = 4, PAUSA = 6, CHECK_S = 6;   // blocchi di 30 s (dimezzati il 10/10
 // SOLO PER LE PROVE AUTOMATICHE: ?calib=12 accorcia i blocchi (con il sensore vero non si usa).
 const CALIB_PROVA = +(new URLSearchParams(typeof location !== 'undefined' ? location.search : '').get('calib') || 0);
 const durataBlocco = (b) => (CALIB_PROVA >= 10 ? CALIB_PROVA : b.durata);
+const PAUSA_VERA = () => (CALIB_PROVA >= 10 ? 2 : PAUSA);
 
 export function sensoreDisponibile() { return serialSupported(); }
 
@@ -28,14 +29,24 @@ export class FlussoSensore {
     this.checkBuf = []; this.fs = 250; this.adcMax = 1023; this.profilo = null; this.timer = null; this.ultimoStato = null; this.onda = []; this.ultimoDato = 0;
     const el = $;
     el('s-ok').onchange = () => { el('s-collega').disabled = !el('s-ok').checked || !serialSupported(); };
-    el('s-collega').onclick = () => this.collega();
+    el('s-collega').onclick = () => { this.$('s-collega').disabled = true; this.collega(); };
     el('s-calibra').onclick = () => this.calibra();
-    el('s-gioca').onclick = () => { this.fase = 'gioco'; this.onGioca(this); };
+    el('s-gioca').onclick = () => { clearInterval(this.timer); this.fase = 'gioco'; this.onGioca(this); };
     el('s-live').onclick = () => this.vistaLive();
     el('s-scarica').onclick = () => this.scarica();
     el('s-esci').onclick = () => { this.chiudi(); this.onEsci(); };
   }
   msg(t, cls = '') { const m = this.$('s-msg'); m.textContent = t; m.className = 'msg ' + cls; }
+  // Si gioca sempre: con il profilo che c'e', o anche senza. Solo la modalita' severa (per la ricerca) chiede un profilo affidabile.
+  mostraGioca() {
+    const buono = this.profilo && this.profilo.level === 'affidabile', b = this.$('s-gioca');
+    b.hidden = !!this.severo && !buono;
+    b.textContent = this.profilo && !this.profilo.errore ? 'Gioca' : this.src ? 'Gioca senza calibrare' : 'Gioca senza sensore';
+    b.className = this.profilo && !this.profilo.errore ? 'primario' : ''; this.$('s-calibra').className = this.profilo ? '' : 'primario';
+  }
+  fineGioco() {                                       // la partita aveva preso i messaggi del worker: tornano qui
+    this.fase = this.profilo ? 'profilo' : 'pronto-calib'; if (this.worker) this.worker.onmessage = (e) => this.daWorker(e.data);
+  }
   mostraBatteria() {
     const b = this.$('s-batt'); b.textContent = '';
     if (navigator.getBattery) navigator.getBattery().then((bt) => {
@@ -44,20 +55,23 @@ export class FlussoSensore {
     }).catch(() => {});
   }
   apri() {
-    this.$('s-ok').checked = false; this.$('s-collega').disabled = true; this.msg('');
-    for (const id of ['s-check', 's-calib', 's-esito', 's-scope', 's-calibra', 's-gioca', 's-live', 's-scarica']) this.$(id).hidden = true;
+    this.$('s-ok').checked = false; this.$('s-collega').disabled = true; this.msg(''); this.mostraGioca();
+    for (const id of ['s-check', 's-calib', 's-esito', 's-scope', 's-calibra', 's-live', 's-scarica']) this.$(id).hidden = true;
+    this.$('s-collega').textContent = 'Collega l\'Arduino'; this.$('s-calibra').textContent = 'Calibra (3 minuti)'; this.$('s-live').textContent = 'Guarda il segnale';
     this.$('s-conn').textContent = serialSupported() ? '' : 'Questo browser non supporta la porta seriale: usa Chrome o Edge sul computer.';
     this.mostraBatteria();
   }
   async collega() {
-    if (this.carica) { this.msg('Scollega il caricatore prima di collegare il sensore.', 'err'); return; }
+    if (this.carica) { this.$('s-collega').disabled = false; this.msg('Scollega il caricatore, poi riprova.', 'err'); this.mostraBatteria(); return; }
+    clearInterval(this.timer); if (this.src) { try { await this.src._shut(); } catch (e) { /* gia' chiusa */ } this.src = null; } if (this.worker) this.worker.terminate();
+    this.checkAll = null; this.profilo = null; this.msg('Cerco il sensore…');
     try {
       this.worker = new Worker(new URL('./worker.mjs', import.meta.url), { type: 'module' });
       this.worker.onmessage = (e) => this.daWorker(e.data);
       this.src = new SerialSource({ protocol: 'auto', channel: +this.$('s-canale').value, onData: (a, t, all) => this.dati(a, t, all), onError: (e) => this.msg('Errore della porta: ' + e.message, 'err'),
         onClose: () => { if (this.fase !== 'chiuso') this.msg('La porta seriale si è chiusa (cavo scollegato?).', 'err'); } });
       await this.src.connect();
-    } catch (e) { this.msg(e.name === 'NotFoundError' ? 'Nessuna porta scelta.' : 'Non riesco ad aprire la porta: ' + e.message, 'err'); return; }
+    } catch (e) { this.msg(e.name === 'NotFoundError' ? 'Nessuna porta scelta.' : 'Non riesco ad aprire la porta: ' + e.message, 'err'); this.src = null; this.$('s-collega').disabled = false; return; }
     this.$('s-conn').textContent = 'Formato rilevato: ' + this.src.protocol + ' a ' + this.src.baud + ' baud';
     this.fase = 'check'; this.checkBuf = []; this.rate = new RateMeter(); this.raw = []; this.tCheck = performance.now();
     this.$('s-collega').disabled = true; this.$('s-check').hidden = false;
@@ -80,6 +94,7 @@ export class FlussoSensore {
       const st = this.src.stats, t = st.text.replace(/</g, '&lt;').slice(0, 120);
       el.innerHTML = '<span class="sem bad">nessun dato</span> Tentativi: ' + (st.tried.join(' · ') || '—') + (t ? '; testo ricevuto: «' + t + '»' : '') +
         '. ' + (st.bytes === 0 ? 'Non arriva nulla: porta sbagliata, porta occupata (chiudi il monitor seriale dell\'Arduino IDE) o cavo.' : 'Arrivano byte ma non in un formato riconosciuto (righe di testo con un numero, a 9600 baud; oppure pacchetti C7 7C … 01 a 115200): controlla il firmware caricato.');
+      if (this.$('s-collega').disabled) { this.$('s-collega').disabled = false; this.$('s-collega').textContent = 'Ricollega'; this.msg('Dal sensore non arriva nulla. Puoi ricollegarlo o giocare con il tasto.', 'err'); }
       return;
     }
     if (performance.now() - this.tCheck < CHECK_S * 1000) return;
@@ -95,16 +110,16 @@ export class FlussoSensore {
     if (this.src.stats.protocol === 'ascii' && this.src.baud <= 19200) probs.push('a ' + this.src.baud + ' baud la porta limita la velocità e i campioni non sono a intervalli regolari: meglio caricare sull\'Arduino lo sketch provaBCI.ino (115200 baud, 250 campioni/s)');
     const grave = !q.ok || !fsM || fsM < 60;
     this.fs = fsM >= 60 ? fsM : 250;
-    el.innerHTML = '<span class="sem ' + (grave ? 'bad' : probs.length ? 'warn' : 'ok') + '">' + (grave ? 'da sistemare' : probs.length ? 'attenzione' : 'segnale ok') + '</span> ' +
-      (this.src.stats.protocol === 'chords' ? 'pacchetti persi <b>' + this.src.stats.lost + '</b> su ' + this.src.stats.packets + ' · ' + this.canali() : 'formato testo, un valore per riga a ' + this.src.baud + ' baud') + '<br>' +
-      'frequenza misurata <b>' + Math.round(fsM) + '</b> campioni/s · variazione (dev. standard) <b>' + q.std.toFixed(1) + '</b> · sul fondo scala ' + Math.round(100 * q.clipFraction) + '% · rete 50 Hz ' + q.mainsRatio.toFixed(2) +
+    el.innerHTML = '<div><span class="sem ' + (grave ? 'bad' : probs.length ? 'warn' : 'ok') + '">' + (grave ? 'segnale da sistemare' : probs.length ? 'segnale così così' : 'segnale buono') + '</span></div>' +
       (probs.length ? '<ul>' + probs.map((p) => '<li>' + p + '</li>').join('') + '</ul>' : '') +
-      '<div class="muted">Controllo grossolano: dice se ha senso procedere, non che sia EEG.</div>';
+      '<details><summary>Numeri del segnale</summary><div class="nota">' + (this.src.stats.protocol === 'chords' ? 'Pacchetti persi ' + this.src.stats.lost + ' su ' + this.src.stats.packets + ' · ' + this.canali() : 'Formato testo, un valore per riga a ' + this.src.baud + ' baud') +
+      ' · frequenza ' + Math.round(fsM) + ' campioni/s · deviazione standard ' + q.std.toFixed(1) + ' · sul fondo scala ' + Math.round(100 * q.clipFraction) + '% · rete a 50 Hz ' + q.mainsRatio.toFixed(2) + '. Controllo grossolano: dice se ha senso procedere, non che sia EEG.</div></details>';
     this.fase = 'pronto-calib';
-    this.$('s-calibra').hidden = false; this.$('s-calibra').disabled = grave;
+    this.$('s-calibra').hidden = false; this.$('s-calibra').disabled = !fsM;
     this.$('s-scarica').hidden = false;
-    this.$('s-live').hidden = false; this.worker.postMessage({ type: 'calibra-inizio', fs: this.fs });
-    this.msg(grave ? 'Risolvi i problemi qui sopra e ricollega, poi riprova.' : 'Puoi procedere con la calibrazione.');
+    this.worker.postMessage({ type: 'calibra-inizio', fs: this.fs }); this.mostraGioca();
+    this.$('s-collega').disabled = !grave; if (grave) this.$('s-collega').textContent = 'Ricollega';
+    this.msg(grave ? 'Il segnale ha problemi: prova a sistemarli e ricollega. Se non si risolve, puoi calibrare lo stesso o giocare con il tasto.' : 'Il segnale arriva. La calibrazione insegna al gioco a riconoscere i tuoi due stati.');
   }
   canali() {
     if (!this.checkAll) return '';
@@ -112,7 +127,7 @@ export class FlussoSensore {
     return 'canali (variazione): ' + this.checkAll.map((a, c) => 'A' + c + (c === this.src.channel ? '★' : '') + ' ' + sd(a).toFixed(1)).join(' · ') + ' (★ = usato)';
   }
   calibra() {
-    this.fase = 'calib'; this.idx = -1; this.$('s-calibra').hidden = true; this.$('s-live').hidden = true; this.$('s-calib').hidden = false;
+    this.fase = 'calib'; this.idx = -1; this.profilo = null; this.$('s-gioca').hidden = true; this.$('s-esito').hidden = true; this.$('s-scope').hidden = true; this.$('s-calibra').hidden = true; this.$('s-live').hidden = true; this.$('s-calib').hidden = false;
     this.worker.postMessage({ type: 'calibra-inizio', fs: this.fs });
     this.prossimoBlocco();
   }
@@ -128,10 +143,10 @@ export class FlussoSensore {
   }
   tickCalib() {
     const b = BLOCCHI[this.idx], t = (performance.now() - this.t0) / 1000;
-    if (performance.now() - this.ultimoDato > 3000) { this.$('s-tempo').textContent = '⚠ Non arrivano più dati dal sensore.'; return; }
+    if (performance.now() - this.ultimoDato > 3000) { this.$('s-tempo').textContent = 'Non arrivano più dati dal sensore. Controlla il cavo e ricollega.'; clearInterval(this.timer); this.fase = 'pronto-calib'; this.$('s-calib').hidden = true; this.$('s-calibra').hidden = false; this.$('s-collega').disabled = false; this.$('s-collega').textContent = 'Ricollega'; this.msg('Il sensore ha smesso di rispondere. Ricollegalo, oppure gioca con il tasto.', 'err'); this.mostraGioca(); return; }
     if (this.stadio === 'pausa') {
-      this.$('s-tempo').textContent = 'Preparati… si parte tra ' + Math.max(0, Math.ceil(PAUSA - t)) + ' s'; this.$('s-barra').style.width = '0%';
-      if (t >= PAUSA) { this.stadio = 'blocco'; this.t0 = performance.now(); this.worker.postMessage({ type: 'blocco', ruolo: null }); this.trimmed = false; }
+      this.$('s-tempo').textContent = 'Preparati… si parte tra ' + Math.max(0, Math.ceil(PAUSA_VERA() - t)) + ' s'; this.$('s-barra').style.width = '0%';
+      if (t >= PAUSA_VERA()) { this.stadio = 'blocco'; this.t0 = performance.now(); this.worker.postMessage({ type: 'blocco', ruolo: null }); this.trimmed = false; }
       return;
     }
     if (!this.trimmed && t >= TRIM) { this.trimmed = true; this.worker.postMessage({ type: 'blocco', ruolo: b.ruolo }); }
@@ -149,24 +164,26 @@ export class FlussoSensore {
   daWorker(m) {
     if (m.type === 'profilo') {
       this.profilo = m; const el = this.$('s-esito'); el.hidden = false;
-      if (m.errore) { el.innerHTML = '<span class="sem bad">calibrazione non riuscita</span> ' + m.errore + '. Ripeti il collegamento e controlla contatto e disturbi.'; this.msg(''); this.fase = 'pronto-calib'; this.$('s-calibra').hidden = false; return; }
-      const buono = m.level === 'affidabile';
-      el.innerHTML = '<span class="sem ' + (buono ? 'ok' : m.level === 'debole' ? 'warn' : 'bad') + '">profilo ' + m.level + '</span> ' +
-        'separazione rilassato/concentrato d′ = <b>' + m.dprime.toFixed(2) + '</b> · accuratezza bilanciata <b>' + Math.round(100 * m.accuracy) + '%</b> · finestre pulite ' + m.windows.relaxClean + '/' + m.windows.relax + ' (rilassato), ' + m.windows.focusClean + '/' + m.windows.focus + ' (concentrato).' +
-        (buono ? '<div class="muted">Soglie euristiche, mai validate su più persone: lo stato resta una stima.</div>'
-          : '<div>Con questo profilo la partita con il sensore <b>non è consentita</b>: in questo caso non si distingue in modo affidabile il rilassamento dalla concentrazione. Puoi scaricare la registrazione per analizzarla, guardare la vista dal vivo, o riprovare (contatto, mascella, rete).</div>');
-      this.fase = 'profilo'; this.msg('');
-      this.$('s-gioca').hidden = !buono; this.$('s-live').hidden = false; this.$('s-calibra').hidden = false; this.$('s-calibra').textContent = 'Ripeti la calibrazione';
+      this.fase = 'profilo'; this.msg(''); this.$('s-calibra').hidden = false; this.$('s-calibra').textContent = 'Ripeti la calibrazione'; this.mostraGioca();
+      if (m.errore) {
+        el.innerHTML = '<div><span class="sem bad">calibrazione non riuscita</span></div><div>Il segnale era troppo disturbato (' + m.errore + '). Controlla il contatto degli elettrodi e riprova. ' + (this.severo ? '' : 'Puoi anche giocare subito: guida il tasto.') + '</div>'; return;
+      }
+      const cosa = { affidabile: ['ok', 'ti riconosco bene', 'Quando il segnale è pulito guida il sensore da solo.'],
+        debole: ['warn', 'ti riconosco a metà', 'Sensore e tasto guidano insieme, metà e metà.'],
+        'non affidabile': ['bad', 'non ti riconosco', 'Il tuo segnale da rilassato e da concentrato si somiglia troppo: guida il tasto. Puoi riprovare la calibrazione.'] }[m.level];
+      el.innerHTML = '<div><span class="sem ' + cosa[0] + '">' + cosa[1] + '</span></div><div>' + (this.severo && m.level !== 'affidabile' ? 'Senza l\'aiuto del tasto serve un profilo affidabile: riprova, oppure riaccendi l\'aiuto nelle opzioni per la ricerca.' : cosa[2]) + '</div>' +
+        '<details><summary>Numeri della calibrazione</summary><div class="nota">Profilo ' + m.level + ' · separazione d′ ' + m.dprime.toFixed(2) + ' · accuratezza bilanciata ' + Math.round(100 * m.accuracy) + '% · finestre pulite ' + m.windows.relaxClean + '/' + m.windows.relax + ' (rilassato) e ' + m.windows.focusClean + '/' + m.windows.focus + ' (concentrato). Soglie euristiche, mai validate su più persone.</div></details>';
+      this.$('s-live').hidden = false;
       this.$('s-scarica').hidden = false;
     } else if (m.type === 'stato') { this.ultimoStato = m; if (this.fase === 'live') this.aggiornaLive(); }
-    else if (m.type === 'onda') { for (const v of m.campioni) this.onda.push(v); if (this.onda.length > 750) this.onda.splice(0, this.onda.length - 750); if (this.fase === 'live') drawScope(this.$('s-scope').getContext('2d'), 480, 110, this.onda, this.ultimoStato); }
+    else if (m.type === 'onda') { for (const v of m.campioni) this.onda.push(v); if (this.onda.length > 750) this.onda.splice(0, this.onda.length - 750); if (this.fase === 'live') drawScope(this.$('s-scope').getContext('2d'), 560, 150, this.onda, this.ultimoStato); }
   }
   vistaLive() {
     if (!this.profilo || this.profilo.errore) {
       this.msg('Prima serve una calibrazione: la vista dal vivo usa il tuo profilo.', 'err'); return;
     }
     this.fase = this.fase === 'live' ? 'profilo' : 'live';
-    this.$('s-scope').hidden = this.fase !== 'live'; this.$('s-live').textContent = this.fase === 'live' ? 'Chiudi la vista dal vivo' : 'Vista dal vivo (senza gioco)';
+    this.$('s-scope').hidden = this.fase !== 'live'; this.$('s-live').textContent = this.fase === 'live' ? 'Nascondi il segnale' : 'Guarda il segnale';
     if (this.fase !== 'live') this.msg('');
   }
   aggiornaLive() {

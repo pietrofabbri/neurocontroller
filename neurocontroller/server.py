@@ -14,6 +14,8 @@ Le API sono volutamente piccole; lo schema e' in `SCHEMA` (versione in `PRAGMA u
 Schema v2 (10/10/2026): scheda del partecipante (eta', genere, mano, esperienza di giochi e di musica,
 consenso), condizioni di B nella singola partita (sonno, caffe', stanchezza), metadati tecnici del segnale e
 del profilo, dettaglio dei disturbi, 3 cursori della musica. Dizionario completo dei dati: `web/06-dati-ricerca.md`.
+Schema v3 (24/12/2026): come B ha comandato la talpa (`b_control`), quanto ha contato davvero il sensore
+(`sensor_share_pct`, e `sensor_weight` al secondo), numero di persone, difficolta', chi sceglieva la musica.
 Un test controlla che ogni colonna sia descritta li'. Non si raccolgono dati sanitari ne' nomi.
 """
 from __future__ import annotations
@@ -33,7 +35,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, unquote, urlparse
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 CODE_PATTERN = re.compile(r"^P\d{2,3}$")
 MAX_BODY = 2 * 1024 * 1024
 MAX_SERIES_ROWS = 2000
@@ -42,6 +44,12 @@ STATES = ("rilassato", "concentrato", "neutro", "artefatto")
 TERRAINS = ("soffice", "morbido", "medio", "duro", "compatto")
 REASONS = ("", "ampiezza", "alta_freq", "entrambi", "vicino_soglia")
 SENSOR_FORMATS = ("ascii", "chords")
+# Scelte a elenco della partita (v3): campo -> valori ammessi
+GAME_CHOICES = {
+    "b_control": ("tasto", "misto", "sensore", "computer"),
+    "difficulty": ("facile", "normale", "difficile"),
+    "music_mode": ("automatica", "un-cursore", "tre-cursori"),
+}
 # Scheda del partecipante: solo risposte a scelta (niente testo libero, per non far entrare nomi o dati sanitari).
 PLAYER_CHOICES = {
     "gender": ("donna", "uomo", "altro", "nd"),
@@ -106,7 +114,12 @@ CREATE TABLE IF NOT EXISTS games (
     calib_protocol   TEXT,
     b_sleep_h        REAL,
     b_caffeine_3h    INTEGER,
-    b_fatigue        INTEGER
+    b_fatigue        INTEGER,
+    b_control        TEXT,
+    sensor_share_pct REAL,
+    n_people         INTEGER,
+    difficulty       TEXT,
+    music_mode       TEXT
 );
 CREATE INDEX IF NOT EXISTS games_a ON games(player_a);
 CREATE INDEX IF NOT EXISTS games_b ON games(player_b);
@@ -122,7 +135,8 @@ CREATE TABLE IF NOT EXISTS game_series (
     tempo       REAL NOT NULL,
     density     REAL NOT NULL,
     softness    REAL NOT NULL,
-    reason      TEXT NOT NULL DEFAULT ''
+    reason      TEXT NOT NULL DEFAULT '',
+    sensor_weight REAL
 );
 CREATE INDEX IF NOT EXISTS series_game ON game_series(game_id);
 """
@@ -137,6 +151,17 @@ _V2_GAME_COLS = ("app_version TEXT", "duration_planned_s REAL", "coherence_mean 
                  "sensor_format TEXT", "sensor_baud INTEGER", "profile_level TEXT", "profile_dprime REAL",
                  "profile_accuracy REAL", "calib_protocol TEXT", "b_sleep_h REAL", "b_caffeine_3h INTEGER",
                  "b_fatigue INTEGER")
+
+
+_V3_GAME_COLS = ("b_control TEXT", "sensor_share_pct REAL", "n_people INTEGER", "difficulty TEXT", "music_mode TEXT")
+
+
+def _migrate_v2_to_v3(c: sqlite3.Connection) -> None:
+    """Solo colonne nuove, vuote per le partite vecchie (NULL = la domanda non esisteva)."""
+    for col in _V3_GAME_COLS:
+        c.execute("ALTER TABLE games ADD COLUMN %s" % col)
+    if "sensor_weight" not in [r[1] for r in c.execute("PRAGMA table_info(game_series)")]:
+        c.execute("ALTER TABLE game_series ADD COLUMN sensor_weight REAL")   # chi arriva dalla v1 ha gia' la tabella nuova
 
 
 def _migrate_v1_to_v2(c: sqlite3.Connection) -> None:
@@ -155,7 +180,7 @@ def _migrate_v1_to_v2(c: sqlite3.Connection) -> None:
 
 
 SERIES_COLUMNS = ("t", "depth_m", "terrain", "state", "score_b", "quality", "coherence",
-                  "tempo", "density", "softness", "reason")
+                  "tempo", "density", "softness", "reason", "sensor_weight")
 GAME_NUMERIC = {  # campo -> (minimo, massimo)
     "duration_s": (0, 3600), "depth_m": (0, 100000), "coherent_s": (0, 3600),
     "incoherent_s": (0, 3600), "neutral_s": (0, 3600), "artifact_s": (0, 3600),
@@ -167,10 +192,10 @@ GAME_OPTIONAL_NUMERIC = {
     "duration_planned_s": (0, 3600), "coherence_mean": (0, 1), "turbo_s": (0, 3600), "dubious_s": (0, 3600),
     "artifact_amp_s": (0, 3600), "artifact_hf_s": (0, 3600), "tempo_mean": (0, 300), "density_mean": (0, 1),
     "softness_mean": (0, 1), "percussion_pct": (0, 100), "signal_fs_hz": (0, 100000), "profile_dprime": (-100, 100),
-    "profile_accuracy": (0, 1), "b_sleep_h": (0, 24),
+    "profile_accuracy": (0, 1), "b_sleep_h": (0, 24), "sensor_share_pct": (0, 100),
 }
 GAME_OPTIONAL_INTEGERS = {"terrain_changes": (0, 100000), "sensor_baud": (0, 10000000), "b_caffeine_3h": (0, 1),
-                          "b_fatigue": (1, 5)}
+                          "b_fatigue": (1, 5), "n_people": (1, 2)}
 GAME_OPTIONAL_TEXT = {"app_version": 32, "calib_protocol": 32, "profile_level": 16}
 PROFILE_LEVELS = ("affidabile", "debole", "non affidabile")
 
@@ -199,10 +224,12 @@ class Store:
         with self._tx() as c:
             version = c.execute("PRAGMA user_version").fetchone()[0]
             exists = c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='games'").fetchone()
-            if exists and version < 2:
+            if exists and version < SCHEMA_VERSION:
                 if str(path) != ":memory:":           # copia di sicurezza prima di toccare lo schema
                     shutil.copy2(str(self.path), str(self.path) + ".v%d.bak" % version)
-                _migrate_v1_to_v2(c)
+                if version < 2:
+                    _migrate_v1_to_v2(c)
+                _migrate_v2_to_v3(c)
                 self.migrated_from = version
             else:
                 c.executescript(SCHEMA)
@@ -317,7 +344,7 @@ class Store:
 
     def leaderboard(self, limit: int) -> List[Dict[str, Any]]:
         with self._lock, self._tx() as c:
-            rows = c.execute("SELECT id, played_at, player_a, player_b, source, depth_m, gems, score"
+            rows = c.execute("SELECT id, played_at, player_a, player_b, source, depth_m, gems, score, duration_planned_s, b_control, n_people"
                              " FROM games ORDER BY score DESC, id ASC LIMIT ?", (limit,)).fetchall()
         return [dict(r) for r in rows]
 
@@ -421,6 +448,11 @@ def _validate_game(data: Dict[str, Any]) -> Dict[str, Any]:
             game[key] = v
     if game.get("profile_level") is not None and game["profile_level"] not in PROFILE_LEVELS:
         raise ApiError(400, "profile_level: uno tra %s" % ", ".join(PROFILE_LEVELS))
+    for key, choices in GAME_CHOICES.items():
+        if data.get(key) is not None:
+            if data[key] not in choices:
+                raise ApiError(400, "campo %r: uno tra %s" % (key, ", ".join(choices)))
+            game[key] = data[key]
     fmt = data.get("sensor_format")
     if fmt is not None:
         if fmt not in SENSOR_FORMATS:
@@ -448,6 +480,8 @@ def _validate_series(series: Any) -> List[Tuple[Any, ...]]:
                 row.append(item.get("reason", ""))
             elif col == "coherence":
                 row.append(_num({"coherence": item.get("coherence", 0)}, "coherence", 0, 1))
+            elif col == "sensor_weight":
+                row.append(None if item.get(col) is None else _num(item, col, 0, 1))
             else:
                 row.append(_num(item, col, -1e6, 1e6))
         rows.append(tuple(row))

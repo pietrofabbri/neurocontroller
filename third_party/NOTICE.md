@@ -22,3 +22,9 @@
   runner binario per macOS presente nello zip originale **non e' stato incluso**.
 - Estensione "yellowafterlife" per GameMaker: citata nel diario come tentativo
   scartato; non e' in questo repository.
+
+## Caratteri della versione web (`web/app/font/`)
+
+- **Grandstander** (Etcetera Type Co) e **Atkinson Hyperlegible** (Braille Institute of America), entrambi con licenza
+  **SIL Open Font License 1.1**: testi in `third_party/font/`. File non modificati (sottoinsieme latino distribuito da
+  Fontsource 5.3.1), copiati qui perche' il gioco deve funzionare senza rete (vincolo V-15).

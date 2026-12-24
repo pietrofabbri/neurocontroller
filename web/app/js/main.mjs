@@ -1,354 +1,308 @@
-// Schermate e ciclo di gioco della talpa. Il nucleo di gioco e' in core.js (senza DOM, provato con Node).
-import { Music, PRESET, norm, indiceFocus, livelloPercussioni } from './music.mjs';
+// Schermate e ciclo di gioco. Le regole sono in core.js (senza DOM, provate con Node), il disegno in view.mjs.
+import { Music, PRESET, norm, livelloPercussioni, daEnergia, energiaDi, accordo } from './music.mjs';
 import * as api from './api.mjs';
-import { drawWorld, drawScope } from './view.mjs';
+import { Scena, TERRE, drawScope, disegnaRiepilogo } from './view.mjs';
+import { Ingressi } from './ingressi.mjs';
 import { FlussoSensore, sensoreDisponibile } from './sensore.mjs';
+import * as archivio from './archivio_ui.mjs';
 
-const core = window.NC.core;
-const $ = (id) => document.getElementById(id);
-const clamp = core.clamp;
-const NOMI_TERRENO = { soffice: 'SOFFICE', morbido: 'MORBIDO', medio: 'MEDIO', duro: 'DURO', compatto: 'COMPATTO' };
-const MOTIVI = { ampiezza: 'ampiezza (movimento, ciglia, contatto che balla)', alta_freq: 'alte frequenze (tensione muscolare: fronte, mascella, collo)', entrambi: 'ampiezza e muscoli', vicino_soglia: 'vicino al limite' };
-const NOMI_STATO = { rilassato: 'RILASSATO', concentrato: 'CONCENTRATO', neutro: 'in mezzo (neutro)', artefatto: 'disturbo (nessun punto)' };
+const core = window.NC.core, { clamp } = core, $ = (id) => document.getElementById(id);
+const scegli = (nome) => document.querySelector('input[name=' + nome + ']:checked').value;
+const memoria = { leggi(k, d) { try { return JSON.parse(localStorage.getItem('talpa.' + k)) ?? d; } catch (e) { return d; } }, scrivi(k, v) { try { localStorage.setItem('talpa.' + k, JSON.stringify(v)); } catch (e) { /* niente memoria: si gioca lo stesso */ } } };
+const prova = new URLSearchParams(location.search);     // ?durata=20 e ?calib=14 servono solo alle prove automatiche
 
-const S = {
-  schermata: 'home', fase: 'idle', players: [], game: null, mente: null, worker: null, music: new Music(),
-  persona: 'tipica', durata: 300, A: null, B: null, keys: new Set(), ultimoStato: null, onda: [],
-  serie: [], serieT: 0, menteT: 0, prev: 0, raf: 0, uMente: 0.5, riga: null, pronto: null, deriva: null, percN: 0, percTot: 0,
-};
-window.__S = S;   // utile per le prove automatiche
+const S = { schermata: 'home', fase: 'idle', game: null, comando: null, mente: null, worker: null, flusso: null, music: new Music(), onda: [], ultimoStato: null,
+  serie: [], serieT: 0, menteT: 0, riga: null, pronto: null, deriva: null, percN: 0, percTot: 0, conf: null, lezione: null, prev: performance.now(), A: 'P01', B: 'P01' };
+window.__S = S;                                          // per le prove automatiche
+const scena = new Scena($('mondo')), vol = $('vol');
+const ing = new Ingressi({ tela: $('mondo'), tastoMente: $('t-mente'), tastoTurbo: $('t-turbo'), attivo: () => S.schermata === 'gioco', comando: premuto, corsia: () => scena.corsia });
 
 /* ------------------------------------------------------------------ schermate */
 function mostra(nome) {
   S.schermata = nome;
   for (const id of ['home', 'gioco', 'fine', 'sensore']) $(id).hidden = id !== nome;
+  sistemaScena();
+  if (nome === 'home') { vetrina(); recordHome(); }
 }
-const msgHome = (t, cls = '') => { const m = $('home-msg'); m.textContent = t; m.className = 'msg ' + cls; };
+function sistemaScena() {
+  const largo = innerWidth > 760;
+  scena.centro = S.schermata === 'home' && largo ? 0.5 + 225 / innerWidth : 0.5;
+  scena.margineTesto = S.schermata === 'home' && largo ? 470 : 16;
+  scena.misura();
+  if (S.schermata === 'home' && !largo) scena.yTalpa = innerHeight * 0.16;
+}
+addEventListener('resize', () => { scena.W = 0; sistemaScena(); if (S.schermata === 'fine') disegnaRiepilogo($('riepilogo'), S.serie); });
+const msgHome = (t, cls = '') => { $('home-msg').textContent = t; $('home-msg').className = 'msg ' + cls; };
 
-/* ------------------------------------------------------------------ home */
-function riempiSelect(sel, codes, scelto) {
-  sel.innerHTML = '';
-  if (!codes.length) { const o = document.createElement('option'); o.value = ''; o.textContent = '(premi + nuovo)'; sel.appendChild(o); }
-  for (const c of codes) { const o = document.createElement('option'); o.value = o.textContent = c; sel.appendChild(o); }
-  if (scelto && codes.includes(scelto)) sel.value = scelto;
-}
-async function aggiornaHome() {
-  try {
-    const modo = await api.rileva();
-    $('modo').hidden = modo === 'server';
-    $('modo').textContent = modo === 'server' ? '' : modo === 'browser'
-      ? 'Sito senza server: le partite si salvano solo in questo browser (su questo computer). Se cancelli i dati del sito si perdono: scarica ogni tanto il CSV.'
-      : 'Il browser non permette di salvare: le partite durano solo finché la pagina resta aperta.';
-    S.players = (await api.giocatori()).map((p) => p.code);
-    riempiSelect($('selA'), S.players, $('selA').value || S.players[0]);
-    riempiSelect($('selB'), S.players, $('selB').value || S.players[1]);
-    riempiSelect($('selDel'), S.players);
-    const cl = await api.classifica(8);
-    $('classifica').innerHTML = cl.length ? '' : '<li class="muted">Ancora nessuna partita.</li>';
-    for (const g of cl) {
-      const li = document.createElement('li');
-      li.innerHTML = '<span><b></b> A ' + g.player_a + ' + B ' + g.player_b + (g.source === 'simulata' ? ' <span class="sim">simulato</span>' : '') + '</span>';
-      li.querySelector('b').textContent = g.depth_m.toFixed(1) + ' m';
-      $('classifica').appendChild(li);
-    }
-    await aggiornaStorico();
-    msgHome('');
-  } catch (e) {
-    msgHome('Non riesco a leggere l\'archivio (' + e.message + ').', 'err');
-  }
-}
-async function aggiornaStorico() {
-  const chi = $('selA').value || null;
-  $('storico-chi').textContent = chi ? '(di ' + chi + ')' : '';
-  const gs = await api.partite(chi, 6);
-  $('storico').innerHTML = gs.length ? '' : '<li class="muted">Nessuna partita.</li>';
-  for (const g of gs) {
-    const li = document.createElement('li');
-    li.textContent = '#' + g.id + ' · ' + g.played_at.slice(0, 16).replace('T', ' ') + ' · A ' + g.player_a + ' / B ' + g.player_b + ' · ' + g.depth_m.toFixed(1) + ' m' + (g.source === 'simulata' ? ' · simulato' : '');
-    $('storico').appendChild(li);
-  }
-}
-async function nuovo(selId) {
-  try { const p = await api.nuovoGiocatore(); await aggiornaHome(); $(selId).value = p.code; await aggiornaStorico(); msgHome('Creato il codice ' + p.code + '. Niente nomi: serve solo il codice.', 'ok'); }
-  catch (e) { msgHome(e.message, 'err'); }
-}
-$('newA').onclick = () => nuovo('selA');
-$('newB').onclick = () => nuovo('selB');
-$('csv').onclick = async (e) => {
-  if (api.modoAttuale() === 'server') return;           // il server fornisce il file da solo
-  e.preventDefault();
-  const url = URL.createObjectURL(new Blob([await api.csvTesto()], { type: 'text/csv' }));
-  const a = document.createElement('a'); a.href = url; a.download = 'partite-talpa.csv'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 2000);
+/* ------------------------------------------------------------------ inizio */
+const SPIEGA = {
+  tasto1: 'Tieni premuto Spazio per concentrarti, lascialo per rilassarti. La terra ti dice che cosa serve.',
+  tasto2: 'Uno guida con le frecce e sceglie la musica. L\'altro ascolta e usa Spazio: premuto è concentrato, lasciato è rilassato.',
+  sensore1: 'Il sensore EEG guida quando il segnale è pulito. Quando non lo è, comanda il tasto e la partita continua.',
+  sensore2: 'Uno guida e sceglie la musica, l\'altro porta il sensore. Se il segnale si sporca, comanda il tasto e si continua.',
+  computer1: 'Una mente simulata segue la musica che scegli tu. Serve a provare il gioco: nessun cervello è misurato.',
 };
-$('csv-serie').onclick = async (e) => {
-  if (api.modoAttuale() === 'server') return;
-  e.preventDefault();
-  const url = URL.createObjectURL(new Blob([await api.csvSerieTesto()], { type: 'text/csv' }));
-  const a = document.createElement('a'); a.href = url; a.download = 'serie-talpa.csv'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 2000);
-};
-$('selA').onchange = () => aggiornaStorico().catch(() => {});
-$('del').onclick = async () => {
-  const c = $('selDel').value; if (!c) return;
-  if (!window.confirm('Cancellare ' + c + ' e tutte le partite in cui compare? Non si può annullare.')) return;
-  try { await api.cancellaGiocatore(c); await aggiornaHome(); msgHome(c + ' cancellato.', 'ok'); } catch (e) { msgHome(e.message, 'err'); }
-};
+SPIEGA.computer2 = SPIEGA.computer1;
+const TOCCO = matchMedia('(pointer: coarse)').matches;
+function spiega() {
+  const m = scegli('mente'); let t = SPIEGA[m + scegli('persone')];
+  if (TOCCO) t = t.replace('premuto Spazio', 'premuto il tasto grande').replace('usa Spazio', 'usa il tasto grande').replace('con le frecce', 'con il dito');
+  $('spiega').textContent = t; recordHome();
+}
+const chiaveRecord = (c) => [c.durata, c.difficolta, c.persone].join('-');
+function recordHome() {
+  const r = memoria.leggi('record', {})[[scegli('durata'), scegli('difficolta'), scegli('persone')].join('-')];
+  $('record').textContent = r ? 'Il tuo record con queste scelte: ' + r.toFixed(0) + ' m' : '';
+}
+for (const r of document.querySelectorAll('#scelte input[type=radio]')) r.onchange = () => { memoria.scrivi('scelte', Object.fromEntries(['persone', 'mente', 'durata', 'difficolta'].map((n) => [n, scegli(n)]))); spiega(); };
+for (const [n, v] of Object.entries(memoria.leggi('scelte', {}))) { const r = document.querySelector('input[name=' + n + '][value="' + v + '"]'); if (r) r.checked = true; }
+if (!sensoreDisponibile()) { const r = document.querySelector('input[value=sensore]'); r.disabled = true; $('l-sensore').title = 'Serve Chrome o Edge su un computer'; if (r.checked) document.querySelector('input[value=tasto]').checked = true; }
+for (const id of ['o-tre', 'o-severo']) { $(id).checked = memoria.leggi(id, false); $(id).onchange = () => memoria.scrivi(id, $(id).checked); }
+vol.value = memoria.leggi('volume', 0.5); vol.oninput = () => { S.music.setVolume(+vol.value); memoria.scrivi('volume', +vol.value); };
 
-/* ------------------------------------------------------------------ scheda del partecipante (tutta facoltativa, anche il consenso: non blocca mai il gioco) */
-let schedaCodice = null;
-async function apriScheda(codice) {
-  if (!codice) { msgHome('Scegli prima un giocatore.', 'err'); return; }
-  const p = (await api.giocatori()).find((x) => x.code === codice);
-  if (!p) { msgHome('Giocatore sconosciuto.', 'err'); return; }
-  schedaCodice = codice;
-  $('sc-codice').textContent = codice;
-  $('sc-eta').value = p.age_years == null ? '' : p.age_years;
-  $('sc-genere').value = p.gender || ''; $('sc-mano').value = p.handedness || ''; $('sc-gaming').value = p.gaming || '';
-  $('sc-musica').value = p.music_training || ''; $('sc-studio').value = p.education || '';
-  $('sc-consenso').checked = !!p.consent; $('sc-da').value = p.consent_by || 'persona';
-  $('sc-stato').textContent = p.consent ? 'Consenso registrato il ' + (p.consent_at || '').slice(0, 10) + ' (' + (p.consent_by === 'genitore_tutore' ? 'genitore o tutore' : 'la persona') + ').' : 'Consenso non ancora registrato.';
-  $('sc-msg').textContent = ''; $('sc-msg').className = 'msg';
-  $('scheda').showModal();
-}
-$('schedaA').onclick = () => apriScheda($('selA').value);
-$('schedaB').onclick = () => apriScheda($('selB').value);
-$('sc-annulla').onclick = () => $('scheda').close();
-$('sc-form').onsubmit = async (e) => {
-  e.preventDefault();
-  const v = (id) => $(id).value || null;
-  const eta = $('sc-eta').value === '' ? null : Number($('sc-eta').value);
-  const dati = { age_years: eta, gender: v('sc-genere'), handedness: v('sc-mano'), gaming: v('sc-gaming'), music_training: v('sc-musica'), education: v('sc-studio'),
-    consent: $('sc-consenso').checked ? 1 : 0 };
-  if (dati.consent) dati.consent_by = $('sc-da').value;
-  try { await api.aggiornaGiocatore(schedaCodice, dati); $('scheda').close(); msgHome('Scheda di ' + schedaCodice + ' salvata.', 'ok'); }
-  catch (err) { $('sc-msg').className = 'msg err'; $('sc-msg').textContent = err.message; }
+$('scelte').onsubmit = async (e) => {
+  e.preventDefault(); msgHome('');
+  const mente = scegli('mente'), persone = +scegli('persone');
+  S.conf = { persone, mente, durata: +(prova.get('durata') || scegli('durata')), difficolta: scegli('difficolta'), severo: $('o-severo').checked, persona: $('o-persona').value, tre: $('o-tre').checked };
+  S.conf.musica = persone === 1 && mente !== 'computer' ? 'automatica' : S.conf.tre ? 'tre-cursori' : 'un-cursore';
+  try { [S.A, S.B] = await archivio.coppia(persone); } catch (x) { S.A = S.B = 'P01'; }
+  if (mente !== 'sensore') { avviaPartita(); return; }
+  if (!S.flusso) S.flusso = new FlussoSensore($, { onGioca: () => avviaPartita(), onEsci: () => { S.flusso = null; mostra('home'); } });
+  S.flusso.severo = S.conf.severo; S.flusso.apri(); mostra('sensore');
 };
+$('guida').onclick = () => avviaGuida();
+$('apri-archivio').onclick = () => { archivio.aggiorna().catch(() => {}); $('archivio').showModal(); };
+$('apri-aiuto').onclick = () => $('aiuto').showModal();
+for (const b of document.querySelectorAll('.chiudi')) b.onclick = () => b.closest('dialog').close();
 
-$('avvia').onclick = async () => {
-  try {
-    while (S.players.length < 2) { await api.nuovoGiocatore(); S.players = (await api.giocatori()).map((p) => p.code); }
-    await aggiornaHome();
-    S.A = $('selA').value; S.B = $('selB').value;
-    if (!S.A || !S.B || S.A === S.B) { msgHome('Servono due giocatori diversi: A guida, B è la mente che scava.', 'err'); return; }
-    S.persona = $('sorgente').value; S.durata = +$('durata').value;
-    if (S.persona === 'sensore') { if (!S.flusso) S.flusso = new FlussoSensore($, { onGioca: (f) => avviaPartita(), onEsci: () => { S.flusso = null; mostra('home'); aggiornaHome(); } }); S.flusso.apri(); mostra('sensore'); return; }
-    avviaPartita();
-  } catch (e) { msgHome(e.message, 'err'); }
-};
-
-/* ------------------------------------------------------------------ musica (controlli di A) */
-// Tre cursori soltanto: ritmo, quante note (quantita' e lunghezza), morbidezza del suono (timbro, riverbero).
-const CURSORI = ['tempo', 'densita', 'morbidezza'];
-const ETICHETTE = { tempo: (v) => Math.round(v) + ' bpm', densita: pct, morbidezza: pct };
-function pct(v) { return Math.round(v * 100) + '%'; }
-function aggiornaSlider() {
-  const p = S.music.p;
-  for (const k of CURSORI) { $('r-' + k).value = p[k]; $('v-' + k).textContent = ETICHETTE[k](p[k]); }
-  $('v-perc').textContent = livelloPercussioni(p) > 0 ? 'presenti' : 'assenti';
+/* ------------------------------------------------------------------ musica */
+const CURSORI = ['tempo', 'densita', 'morbidezza'], ETI = { tempo: (v) => Math.round(v) + ' bpm', densita: (v) => Math.round(v * 100) + '%', morbidezza: (v) => Math.round(v * 100) + '%' };
+for (const k of CURSORI) $('r-' + k).oninput = (e) => S.music.set({ [k]: +e.target.value });
+$('r-energia').oninput = (e) => S.music.set(daEnergia(+e.target.value));
+function mostraMusica(b) {
+  if ($('musica').hidden) return;
+  const p = S.music.p, bene = accordo(p, b) > 0.5;
+  if (S.conf.musica === 'tre-cursori') for (const k of CURSORI) { $('r-' + k).value = p[k]; $('v-' + k).textContent = ETI[k](p[k]); }
+  else $('r-energia').value = energiaDi(p);
+  testo('mus-esito', bene ? 'Musica giusta: si scava meglio' : energiaDi(p) < (b / 0.9 + 1) / 2 ? 'Serve più energia' : 'Serve più calma'); $('mus-esito').classList.toggle('si', bene);
 }
-for (const k of CURSORI) $('r-' + k).oninput = (e) => { S.music.set({ [k]: +e.target.value }); aggiornaSlider(); e.target.blur(); };
-$('vol').oninput = (e) => S.music.setVolume(+e.target.value);
 
 /* ------------------------------------------------------------------ partita */
+function nuovaPartita(opz) {
+  S.game = new core.Partita(opz); S.serie = []; S.serieT = S.menteT = 0; S.ultimoStato = null; S.onda = []; S.pronto = null; S.riga = null; S.percN = S.percTot = 0; S.lezione = null;
+  ing.azzera(); scena.pezzi = []; scena.scritte = []; scena.fascia = null; scena.buio = 0;
+}
 function avviaPartita() {
-  const seme = (Math.random() * 2 ** 31) | 0;
-  const sim = S.persona !== 'sensore';
-  const personaSegnale = S.persona === 'manuale' ? 'tipica' : S.persona;
-  S.game = new core.Partita({ durata: S.durata, seme });
-  S.mente = sim ? new core.Mente(S.persona, seme + 3) : null;
-  S.serie = []; S.serieT = 0; S.menteT = 0; S.ultimoStato = null; S.onda = []; S.uMente = 0.5; S.pronto = null; S.riga = null;
-  S.deriva = new core.Deriva(seme); S.percN = 0; S.percTot = 0;
-  S.fase = 'attesa'; S.keys.clear();
-  $('badge-sim').hidden = !sim;
-  $('keys-b').hidden = !sim;
-  S.music.set(PRESET.neutro); aggiornaSlider();   // si parte a meta': poi i cursori scivolano e A deve guidarli
-  S.music.start(+$('vol').value);
-  mostra('gioco'); if (document.activeElement) document.activeElement.blur();
-  if (sim) {
-    overlay('Preparo B…<br><small>calibrazione rapida del segnale simulato</small>');
+  const c = S.conf, seme = (Math.random() * 2 ** 31) | 0; fermaWorker();
+  nuovaPartita({ durata: c.durata, seme, difficolta: c.difficolta });
+  c.sens = c.mente === 'sensore' && !!(S.flusso && S.flusso.src);       // sensore scelto ma mai collegato: e' una partita con il tasto
+  const modo = c.sens ? (c.severo ? 'sensore' : 'misto') : c.mente === 'sensore' ? 'tasto' : c.mente;
+  S.comando = new core.Comando(modo, S.flusso ? core.pesoProfilo(S.flusso.profilo) : 0);
+  S.mente = modo === 'computer' ? new core.Mente(c.persona, seme + 3) : null;
+  S.deriva = c.musica === 'tre-cursori' ? new core.Deriva(seme) : null;
+  $('badge-sim').hidden = modo !== 'computer'; $('sensore-chip').hidden = !c.sens; $('cofano').hidden = modo === 'tasto';
+  $('musica').hidden = c.musica === 'automatica'; $('mus-uno').hidden = c.musica !== 'un-cursore'; $('mus-tre').hidden = c.musica !== 'tre-cursori';
+  $('t-mente').hidden = modo === 'computer' || modo === 'sensore';
+  $('gioco').classList.remove('guida');
+  S.music.set(c.musica === 'automatica' ? daEnergia(0) : PRESET.neutro); suona();
+  mostra('gioco'); velo('Pronti…'); S.fase = 'attesa';
+  if (modo === 'computer') {
     S.worker = new Worker(new URL('./worker.mjs', import.meta.url), { type: 'module' });
-    S.worker.onmessage = onWorker;
-    S.worker.onerror = (e) => overlay('Errore nell\'elaborazione del segnale: ' + (e.message || 'sconosciuto'));
-    S.worker.postMessage({ type: 'avvia', persona: personaSegnale, seed: seme });
+    S.worker.onmessage = daWorker; S.worker.onerror = (e) => velo('Non riesco a far partire la mente simulata.<small>' + (e.message || '') + ' Premi Esc e scegli «Un tasto».</small>');
+    S.worker.postMessage({ type: 'avvia', persona: c.persona, seed: seme });
   } else {
-    overlay('Sto leggendo il sensore di B…<br><small>profilo calibrato in questa sessione</small>');
-    S.worker = S.flusso.worker; S.worker.onmessage = onWorker; S.flusso.fase = 'gioco';
+    if (S.flusso) { S.worker = S.flusso.worker; if (S.worker) S.worker.onmessage = daWorker; S.flusso.fase = 'gioco'; }
+    setTimeout(() => { if (S.fase === 'attesa' && S.schermata === 'gioco') via(); }, 900);
   }
-  S.prev = performance.now();
-  cancelAnimationFrame(S.raf); S.raf = requestAnimationFrame(ciclo);
 }
-function lampo(tipo) {
-  const c = $('mondo'); c.classList.remove('flash-urto', 'flash-gemma'); void c.offsetWidth; c.classList.add('flash-' + tipo);
-  setTimeout(() => c.classList.remove('flash-' + tipo), 250);
-}
-function overlay(html) { const o = $('overlay'); if (html) { o.innerHTML = html; o.hidden = false; } else o.hidden = true; }
+function suona() { S.music.stop(); try { S.music.start(+vol.value); } catch (e) { /* senza audio si gioca lo stesso */ } }
+function via() { S.fase = 'corsa'; velo(''); annuncia('Via!'); }
+function velo(html) { $('overlay').hidden = !html; $('overlay-testo').innerHTML = html; }
+function annuncia(t) { const a = $('annuncio'); a.textContent = t; a.classList.remove('si'); void a.offsetWidth; a.classList.add('si'); }
+const testo = (id, t) => { const e = $(id); if (e.textContent !== t) e.textContent = t; };
 
-function onWorker(e) {
+function daWorker(e) {
   const m = e.data;
-  if (m.type === 'pronto') {
-    S.pronto = m;
-    if (m.level === 'non affidabile') overlay('B simulato: <b>poco reattivo</b><br><small>il profilo non separa bene rilassato e concentrato (d′ ' + m.dprime.toFixed(1) + ')</small>');
-  } else if (m.type === 'stato') {
-    S.ultimoStato = m;
-    if (S.fase === 'attesa') { S.fase = 'corsa'; overlay('Via!'); setTimeout(() => { if (S.fase === 'corsa') overlay(''); }, 900); }
-  } else if (m.type === 'onda') {
-    for (const v of m.campioni) S.onda.push(v);
-    if (S.onda.length > 750) S.onda.splice(0, S.onda.length - 750);
-    if ($('cofano').open) drawScope($('scope').getContext('2d'), 240, 110, S.onda, S.ultimoStato);
-  }
+  if (m.type === 'pronto') S.pronto = m;
+  else if (m.type === 'stato') { S.ultimoStato = m; if (S.comando) S.comando.ricevi(m); if (S.fase === 'attesa') via(); }
+  else if (m.type === 'onda') { for (const v of m.campioni) S.onda.push(v); if (S.onda.length > 750) S.onda.splice(0, S.onda.length - 750); if ($('cofano').open && S.schermata === 'gioco') drawScope($('scope').getContext('2d'), 280, 150, S.onda, S.ultimoStato); }
 }
+function fermaWorker() { if (S.worker && !S.flusso) { S.worker.postMessage({ type: 'ferma' }); S.worker.terminate(); } S.worker = null; }
 
+/* ------------------------------------------------------------------ un solo ciclo per tutto */
 function ciclo(now) {
-  if (S.schermata !== 'gioco') return;
-  const dt = Math.min(0.1, (now - S.prev) / 1000); S.prev = now;
-  const g = S.game;
-  if (S.fase === 'corsa') {
-    const manuale = (S.keys.has('KeyX') ? 1 : 0) - (S.keys.has('KeyZ') ? 1 : 0);
-    if (S.mente) {
-      const s = S.mente.passo(dt, norm(S.music.p), manuale);
-      S.menteT += dt;
-      if (S.menteT >= 0.1) { S.menteT = 0; S.uMente = (s + 1) / 2; S.worker.postMessage({ type: 'mente', u: S.uMente }); }
-    }
-    // i cursori di A scivolano da soli: tenere la musica giusta per B richiede attenzione continua
-    const dv = S.deriva.passo(dt), pm = S.music.p;
-    S.music.set({ tempo: pm.tempo + dv[0] * 80, densita: pm.densita + dv[1], morbidezza: pm.morbidezza + dv[2] });
-    aggiornaSlider();
-    const st = S.ultimoStato;
-    const inp = {
-      sterzo: (S.keys.has('ArrowRight') ? 1 : 0) - (S.keys.has('ArrowLeft') ? 1 : 0),
-      turbo: S.keys.has('Space') || S.keys.has('ArrowDown'),
-      s: st ? clamp(st.score, -1, 1) : 0,
-      qualita: st ? st.quality : 'scartata',
-      motivo: st ? (st.reason || '') : '',
-    };
-    const ev = g.passo(dt, inp);
-    S.serieT += dt;
-    if (S.serieT >= 1) {
-      S.serieT -= 1;
-      const p = S.music.p, u = g.ultimo;
-      S.serie.push({ t: +g.t.toFixed(1), depth_m: +g.profondita.toFixed(2), terrain: u.tipo, state: u.stato,
-        score_b: +inp.s.toFixed(3), quality: { pulita: 1, dubbia: 0.5, scartata: 0 }[inp.qualita], coherence: +u.c.toFixed(3),
-        tempo: +p.tempo.toFixed(1), density: +p.densita.toFixed(3), softness: +p.morbidezza.toFixed(3),
-        reason: inp.qualita === 'pulita' ? '' : (inp.motivo || (inp.qualita === 'dubbia' ? 'vicino_soglia' : '')) });
-      S.percTot++; if (livelloPercussioni(p) > 0) S.percN++;
-    }
-    if (ev.includes('urto')) lampo('urto'); else if (ev.includes('gemma')) lampo('gemma');
-    if (ev.includes('fine')) { finePartita(); return; }
+  requestAnimationFrame(ciclo);
+  const dt = Math.min(0.05, Math.max(0, (now - S.prev) / 1000)); S.prev = now;
+  if (S.schermata === 'home' || S.schermata === 'sensore') { muoviVetrina(dt); return; }
+  if (S.schermata !== 'gioco' || !S.game) return;
+  const i = ing.leggi(S.game.x);
+  if (S.fase === 'corsa') passoGioco(dt, i); else if (S.fase === 'guida') passoGuida(dt, i);
+  if (S.schermata === 'gioco') disegna(S.fase === 'pausa' ? 0 : dt, i);
+}
+function passoGioco(dt, i) {
+  const g = S.game, c = S.conf, tipo = g.mondo.tipoA(g.profondita + 0.3), b = core.bersaglioTerreno(tipo), pm = S.music.p;
+  if (c.musica === 'automatica') { const e = (core.bersaglioTerreno(g.mondo.tipoA(g.profondita + 2)) / 0.9 + 1) / 2, ora = energiaDi(pm); S.music.set(daEnergia(ora + (e - ora) * Math.min(1, dt * 1.5))); }
+  else if (c.musica === 'un-cursore') { if (i.musica) S.music.set(daEnergia(clamp(energiaDi(pm) + i.musica * dt * 0.75, 0, 1))); }
+  else {
+    const k = ing.tasti, v = S.deriva.passo(dt), d = (piu, meno) => ((k.has(piu) ? 1 : 0) - (k.has(meno) ? 1 : 0)) * dt * 0.8;
+    S.music.set({ tempo: pm.tempo + (v[0] + d('KeyQ', 'KeyA')) * 80, densita: pm.densita + v[1] + d('KeyW', 'KeyS'), morbidezza: pm.morbidezza + v[2] + d('KeyE', 'KeyD') });
   }
-  disegna(now);
-  S.raf = requestAnimationFrame(ciclo);
+  if (S.mente) { const s = S.mente.passo(dt, norm(S.music.p), 0); S.menteT += dt; if (S.menteT >= 0.1) { S.menteT = 0; S.worker.postMessage({ type: 'mente', u: (s + 1) / 2 }); } }
+  const m = S.comando.passo(dt, i.mente);
+  const ev = g.passo(dt, { sterzo: i.sterzo, turbo: i.turbo, s: m.s, qualita: m.qualita, motivo: m.motivo, agio: m.agio, accordo: c.musica === 'automatica' ? 0 : accordo(S.music.p, b) });
+  S.ora = m; S.serieT += dt;
+  if (S.serieT >= 1) {
+    S.serieT -= 1; const p = S.music.p, u = g.ultimo, q = S.comando.modo === 'tasto' ? 'pulita' : S.comando.vivo() && S.ultimoStato ? S.ultimoStato.quality : 'scartata';
+    S.serie.push({ t: +g.t.toFixed(1), depth_m: +g.profondita.toFixed(2), terrain: u.tipo, state: u.stato, score_b: +m.s.toFixed(3), quality: { pulita: 1, dubbia: 0.5, scartata: 0 }[q], coherence: +u.c.toFixed(3),
+      tempo: +p.tempo.toFixed(1), density: +p.densita.toFixed(3), softness: +p.morbidezza.toFixed(3), reason: q === 'pulita' ? '' : m.motivo || (q === 'dubbia' ? 'vicino_soglia' : ''), sensor_weight: S.comando.modo === 'tasto' ? null : +m.peso.toFixed(3) });
+    S.percTot++; if (livelloPercussioni(p) > 0) S.percN++;
+  }
+  reazioni(ev);
+  if (ev.includes('fine')) finePartita();
+}
+function reazioni(ev) {
+  for (const e of ev) {
+    if (['urto', 'gemma', 'scudo', 'scudo-rotto'].includes(e)) { scena.evento(e, S.game); S.music.effetto(e); if (e === 'urto' && navigator.vibrate) navigator.vibrate(120); }
+    if (e === 'zona') { annuncia(core.ZONE[S.game.zona].nome); S.music.effetto('zona'); }
+  }
 }
 
-function disegna(now) {
-  const g = S.game, u = g.ultimo, st = S.ultimoStato;
-  drawWorld($('mondo').getContext('2d'), 720, 560, g, now);
-  const rest = Math.max(0, g.durata - g.t), mm = Math.floor(rest / 60), ss = Math.floor(rest % 60);
-  $('h-tempo').textContent = mm + ':' + (ss < 10 ? '0' : '') + ss;
-  $('h-prof').textContent = g.profondita.toFixed(1) + ' m';
-  $('h-punti').textContent = g.punti();
-  const tipo = g.mondo.tipoA(g.profondita + 0.3);
-  $('h-terreno').textContent = NOMI_TERRENO[tipo] || tipo.toUpperCase();
-  $('h-livello').textContent = '(livello ' + (core.ORDINE_TIPI.indexOf(tipo) + 1) + ' di 5: 1 soffice … 5 compatto)';
-  $('h-richiesto').textContent = core.statoRichiesto(tipo).toUpperCase();
-  const pc = g.mondo.prossimoCambio(g.profondita);
-  $('h-prossimo').textContent = pc ? 'Tra ' + Math.max(0, Math.round(pc.tra)) + ' m: terreno ' + pc.tipo : '';
-  $('h-gemme').textContent = g.st.gemme;
-  $('h-stato').textContent = st ? NOMI_STATO[st.state] : '…';
-  $('m-score').style.left = (st ? (clamp(st.score, -1, 1) + 1) * 50 : 50) + '%';
-  $('h-qualita').textContent = !st ? '…' : st.quality === 'pulita' ? 'pulito' : st.quality === 'dubbia' ? 'dubbio (nessun punto)'
-    : 'disturbato (nessun punto)' + (st.reason && MOTIVI[st.reason] ? ': ' + MOTIVI[st.reason] : '');
-  $('h-coerenza').textContent = Math.round(u.c * 100) + '%';
-  $('m-coer').style.width = u.c * 100 + '%';
-  if (st) { $('c-E').textContent = st.E.toFixed(2); $('c-rms').textContent = st.rms.toFixed(1); $('c-hf').textContent = (st.hfRatio * 100).toFixed(1) + '%'; }
+const COLORE = (t) => TERRE[t].chiaro;
+/** Che cosa deve fare B adesso, detto con il comando che sta usando. */
+function invito(b, peso, modo) {
+  if (modo === 'computer') return b >= 0.6 ? 'Musica energica' : b > 0.1 ? 'Musica vivace' : b < -0.6 ? 'Musica calma' : b < -0.1 ? 'Musica tranquilla' : 'Musica a metà';
+  if (modo === 'sensore' || peso > 0.5) return b >= 0.6 ? 'Concentrati' : b > 0.1 ? 'Concentrati un po\'' : b < -0.6 ? 'Rilassati' : b < -0.1 ? 'Rilassati un po\'' : 'Resta a metà';
+  return b >= 0.6 ? 'Tieni premuto' : b > 0.1 ? 'Premi a lungo, lascia poco' : b < -0.6 ? 'Lascia il tasto' : b < -0.1 ? 'Premi poco, lascia a lungo' : 'Premi a piccoli colpi';
+}
+function disegna(dt, i) {
+  const g = S.game, tipo = g.mondo.tipoA(g.profondita + 0.3), b = core.bersaglioTerreno(tipo), m = S.ora || { s: -0.2, peso: 0, qualita: 'pulita' };
+  scena.disegna(g, dt, { mente: { s: m.s, bersaglio: b, larghezza: g.diff.larghezza * (1 + (m.agio || 0)), peso: m.peso, disturbo: m.qualita !== 'pulita' }, sterzo: i.sterzo });
+  const rest = Math.max(0, Math.ceil(g.durata - g.t));
+  testo('h-tempo', Math.floor(rest / 60) + ':' + String(rest % 60).padStart(2, '0')); $('h-tempo').classList.toggle('poco', rest <= 10);
+  testo('h-prof', g.profondita.toFixed(0) + ' m'); testo('h-zona', core.ZONE[g.zona].nome); testo('h-gemme', String(g.st.gemme)); $('h-scudo').hidden = !g.scudo;
+  if (S.fase === 'guida' || S.lezione) return;
+  testo('h-terreno', TERRE[tipo].nome); testo('h-richiesto', invito(b, m.peso, S.comando.modo)); $('consiglio').style.setProperty('--colore', COLORE(tipo));
+  mostraMusica(b);
+  if (!$('sensore-chip').hidden) statoSensore(m);
+  if ($('cofano').open && S.ultimoStato) { const u = S.ultimoStato; testo('c-E', u.E.toFixed(2)); testo('c-rms', u.rms.toFixed(1)); testo('c-hf', (u.hfRatio * 100).toFixed(1) + '%'); }
+}
+function statoSensore(m) {
+  const c = S.comando, severo = c.modo === 'sensore', q = S.ultimoStato && S.ultimoStato.quality, resto = severo ? 'la talpa aspetta' : 'guida il tasto';
+  const t = !S.flusso || !S.flusso.profilo || S.flusso.profilo.errore ? 'Sensore non calibrato: guida il tasto' : !c.vivo() ? 'Il sensore non risponde: ' + resto
+    : c.pesoMax === 0 ? 'Il sensore non ti riconosce bene: guida il tasto'
+    : q !== 'pulita' ? (S.ultimoStato.reason === 'alta_freq' ? 'Muscoli tesi' : S.ultimoStato.reason === 'ampiezza' ? 'Movimento' : 'Segnale disturbato') + ': ' + resto : c.pesoMax < 1 ? 'Guidano insieme sensore e tasto' : 'Guida il sensore';
+  testo('sensore-testo', t); $('sensore-chip').classList.toggle('tasto', m.peso < 0.25);
 }
 
-/* ------------------------------------------------------------------ fine e salvataggio */
+/* ------------------------------------------------------------------ vetrina: la talpa gioca da sola dietro la schermata iniziale */
+let vet = null;
+function vetrina() { fermaWorker(); S.game = null; vet = { g: new core.Partita({ durata: 900, difficolta: 'normale' }), s: -0.5 }; scena.pezzi = []; scena.scritte = []; scena.fascia = null; scena.buio = 0; }
+function muoviVetrina(dt) {
+  if (vet.g.finita) vetrina();
+  const p = core.pilota(vet.g, 1); vet.s += (p.bersaglio - vet.s) * Math.min(1, dt * 1.6);
+  if (!scena.quieta) for (const e of vet.g.passo(dt, { sterzo: p.sterzo, s: vet.s })) if (e !== 'urto') scena.evento(e, vet.g);
+  scena.disegna(vet.g, dt, { mente: { s: vet.s, bersaglio: core.bersaglioTerreno(vet.g.mondo.tipoA(vet.g.profondita + 0.3)), larghezza: vet.g.diff.larghezza, peso: 0 }, sterzo: p.sterzo });
+}
+
+/* ------------------------------------------------------------------ guida: si impara facendo, un gesto alla volta */
+const PASSI = [
+  { t: TOCCO ? 'Trascina il dito a destra e a sinistra' : 'Muoviti con le frecce ← →', s: 'Guidi tu la talpa', tipo: 'soffice', fatto: (l, g) => { l.min = Math.min(l.min, g.x); l.max = Math.max(l.max, g.x); return l.max - l.min > 0.5; } },
+  { t: 'Terra azzurra: lascia il tasto', s: 'Il cerchietto va a sinistra, verso la calma. Quando è nella fascia chiara, la talpa corre', tipo: 'soffice', fatto: (l) => l.bene > 2.5 },
+  { t: TOCCO ? 'Terra rossa: tieni premuto il tasto grande' : 'Terra rossa: tieni premuto Spazio', s: 'Il cerchietto va a destra, verso la concentrazione', tipo: 'compatto', fatto: (l) => l.bene > 2.5 },
+  { t: 'Terra gialla: premi a piccoli colpi', s: 'Qui serve stare a metà. Tieni il cerchietto nella fascia chiara', tipo: 'medio', fatto: (l) => l.bene > 2.5 },
+  { t: 'Schiva le rocce e prendi la gemma', s: 'Un urto ferma la talpa. Una gemma vale 80 punti', tipo: 'soffice', oggetti: true, fatto: (l, g) => g.profondita > l.y + 13 },
+];
+function avviaGuida() {
+  fermaWorker(); S.conf = { persone: 1, mente: 'tasto', musica: 'automatica', durata: 120, difficolta: 'facile' };
+  const mondo = new core.MondoGuida(); nuovaPartita({ durata: 3600, seme: 1, difficolta: 'facile', mondo });
+  S.comando = new core.Comando('tasto'); S.lezione = { n: -1 }; S.ora = null;
+  for (const id of ['badge-sim', 'sensore-chip', 'cofano', 'musica']) $(id).hidden = true; $('t-mente').hidden = false;
+  $('gioco').classList.add('guida'); S.music.set(daEnergia(0.1)); suona(); mostra('gioco'); velo(''); S.fase = 'guida'; prossimaLezione();
+}
+function prossimaLezione() {
+  const l = S.lezione, g = S.game; l.n++; l.bene = 0; l.min = l.max = g.x; l.y = g.profondita; l.attesa = 0;
+  if (l.n >= PASSI.length) { memoria.scrivi('guida', true); S.fase = 'idle'; S.music.effetto('zona'); velo('Sai giocare!<small>Ora scendi più a fondo che puoi in due minuti.</small>'); setTimeout(() => { if (S.schermata === 'gioco' && S.lezione) { S.lezione = null; avviaPartitaDopoGuida(); } }, 1900); return; }
+  const p = PASSI[l.n]; g.mondo.cambia(p.tipo, g.profondita + (l.n ? 1.6 : 0));
+  if (p.oggetti) [[-0.35, 5, 'roccia'], [0.4, 7.4, 'roccia'], [-0.1, 9.6, 'gemma'], [0.05, 11.6, 'roccia']].forEach(([x, y, tipo]) => g.mondo._aggiungi({ tipo, x, y: g.profondita + y, rx: tipo === 'gemma' ? 0.07 : 0.13, ry: tipo === 'gemma' ? 0.3 : 0.5 }));
+  testo('h-richiesto', p.t); testo('h-terreno', p.s); if (l.n) S.music.effetto('gemma');
+}
+function avviaPartitaDopoGuida() { S.conf = { persone: 1, mente: 'tasto', musica: 'automatica', durata: +(prova.get('durata') || 120), difficolta: 'facile', persona: 'tipica' }; archivio.coppia(1).then(([a, b]) => { S.A = a; S.B = b; }).catch(() => {}).finally(avviaPartita); }
+function passoGuida(dt, i) {
+  const g = S.game, l = S.lezione, p = PASSI[l.n], m = S.comando.passo(dt, i.mente); S.ora = m;
+  const e = (core.bersaglioTerreno(g.mondo.tipoA(g.profondita + 0.3)) / 0.9 + 1) / 2, ora = energiaDi(S.music.p); S.music.set(daEnergia(ora + (e - ora) * Math.min(1, dt * 1.5)));
+  reazioni(g.passo(dt, { sterzo: i.sterzo, turbo: false, s: m.s, qualita: 'pulita' }));
+  if (g.ultimo.tipo === p.tipo && g.ultimo.c >= 0.5) l.bene += dt;
+  if (p.fatto(l, g)) prossimaLezione();
+}
+
+/* ------------------------------------------------------------------ fine */
+const STELLA = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1.8l3.1 6.6 7.1.9-5.2 5 1.3 7.1L12 17.9l-6.3 3.5L7 14.3l-5.2-5 7.1-.9z"/></svg>';
 function finePartita() {
-  S.fase = 'fine';
-  S.music.stop();
-  if (S.persona === 'sensore') { if (S.flusso) S.flusso.fase = 'profilo'; S.worker = null; }
-  else if (S.worker) { S.worker.postMessage({ type: 'ferma' }); S.worker.terminate(); S.worker = null; }
-  const g = S.game, st = g.st, sim = S.persona !== 'sensore';
-  const durata = Math.max(g.t, 1e-9);
-  const ser = S.serie, media = (k) => (ser.length ? ser.reduce((a, r) => a + r[k], 0) / ser.length : null);
-  const fl = S.flusso, prof = sim ? S.pronto : (fl && fl.profilo);
-  const num = (id) => { const v = $(id).value; return v === '' ? null : Number(v); };
+  S.fase = 'fine'; S.music.effetto('fine'); const suono = S.music; setTimeout(() => { if (S.fase === 'fine') suono.stop(); }, 1100);
+  if (S.flusso) S.flusso.fineGioco(); fermaWorker();
+  const g = S.game, st = g.st, c = S.conf, k = S.comando, ks = k.st, ser = S.serie, sens = c.sens, fl = S.flusso, prof = sens ? fl && fl.profilo : S.pronto;
+  const media = (q) => (ser.length ? ser.reduce((a, r) => a + r[q], 0) / ser.length : null), num = (id) => ($(id).value === '' ? null : Number($(id).value)), sporco = Math.min(g.t, ks.tSporco + ks.tDubbio);
+  const src = sens && fl && fl.src, coer = st.sommaC / (st.tAttivo || 1);
   S.riga = {
-    player_a: S.A, player_b: S.B, source: sim ? 'simulata' : 'sensore', seed: g.seme,
-    duration_s: +g.t.toFixed(1), depth_m: +g.profondita.toFixed(2), gems: st.gemme, rocks_hit: st.urti,
-    coherent_s: +st.tCoerente.toFixed(1), incoherent_s: +st.tIncoerente.toFixed(1), neutral_s: +st.tNeutro.toFixed(1),
-    artifact_s: +st.tSospeso.toFixed(1), quality_pct: +(100 * (1 - st.tSospeso / durata)).toFixed(1),
-    score: g.punti(), series: S.serie,
-    // metadati per la ricerca (web/06-dati-ricerca.md)
-    app_version: core.CFG.versione, duration_planned_s: g.durata, coherence_mean: +(st.sommaC / (st.tAttivo || 1)).toFixed(3),
-    turbo_s: +st.tTurbo.toFixed(1), dubious_s: +st.tDubbia.toFixed(1), artifact_amp_s: +st.tAmpiezza.toFixed(1), artifact_hf_s: +st.tAltaFreq.toFixed(1),
-    terrain_changes: st.cambiTerreno,
-    tempo_mean: ser.length ? +media('tempo').toFixed(1) : null, density_mean: ser.length ? +media('density').toFixed(3) : null, softness_mean: ser.length ? +media('softness').toFixed(3) : null,
-    percussion_pct: S.percTot ? +(100 * S.percN / S.percTot).toFixed(1) : null,
-    signal_fs_hz: sim ? 250 : (fl ? +fl.fs.toFixed(1) : null),
-    sensor_format: sim || !fl || !fl.src ? null : fl.src.protocol, sensor_baud: sim || !fl || !fl.src ? null : fl.src.baud,
-    profile_level: prof && prof.level ? prof.level : null, profile_dprime: prof && typeof prof.dprime === 'number' ? +prof.dprime.toFixed(3) : null,
-    profile_accuracy: prof && typeof prof.accuracy === 'number' ? +prof.accuracy.toFixed(3) : null,
-    calib_protocol: sim ? 'simulata-rapida' : 'web-v1-30s',
-    b_sleep_h: num('c-sonno'), b_caffeine_3h: num('c-caffe'), b_fatigue: num('c-stanchezza'),
+    player_a: S.A, player_b: S.B, source: sens ? 'sensore' : 'simulata', seed: g.seme, duration_s: +g.t.toFixed(1), depth_m: +g.profondita.toFixed(2), gems: st.gemme, rocks_hit: st.urti,
+    coherent_s: +st.tCoerente.toFixed(1), incoherent_s: +st.tIncoerente.toFixed(1), neutral_s: +st.tNeutro.toFixed(1), artifact_s: +sporco.toFixed(1), quality_pct: +(100 * (1 - sporco / Math.max(g.t, 1e-9))).toFixed(1), score: g.punti(), series: ser,
+    app_version: core.CFG.versione, duration_planned_s: g.durata, coherence_mean: +coer.toFixed(3), turbo_s: +st.tTurbo.toFixed(1), dubious_s: +ks.tDubbio.toFixed(1), artifact_amp_s: +ks.tAmpiezza.toFixed(1), artifact_hf_s: +ks.tAltaFreq.toFixed(1), terrain_changes: st.cambiTerreno,
+    tempo_mean: ser.length ? +media('tempo').toFixed(1) : null, density_mean: ser.length ? +media('density').toFixed(3) : null, softness_mean: ser.length ? +media('softness').toFixed(3) : null, percussion_pct: S.percTot ? +(100 * S.percN / S.percTot).toFixed(1) : null,
+    signal_fs_hz: sens ? (src ? +fl.fs.toFixed(1) : null) : k.modo === 'computer' ? 250 : null, sensor_format: src && ['ascii', 'chords'].includes(src.protocol) ? src.protocol : null, sensor_baud: src ? src.baud : null,
+    profile_level: prof && prof.level ? prof.level : null, profile_dprime: prof && Number.isFinite(prof.dprime) ? +prof.dprime.toFixed(3) : null, profile_accuracy: prof && Number.isFinite(prof.accuracy) ? +prof.accuracy.toFixed(3) : null,
+    calib_protocol: k.modo === 'computer' ? 'simulata-rapida' : prof && !prof.errore ? 'web-v1-30s' : null, b_sleep_h: num('c-sonno'), b_caffeine_3h: num('c-caffe'), b_fatigue: num('c-stanchezza'),
+    b_control: k.modo, sensor_share_pct: sens ? +k.quota().toFixed(1) : null, n_people: c.persone, difficulty: g.difficolta, music_mode: c.musica,
   };
+  // record sullo stesso dispositivo, separato per durata, difficolta' e numero di persone
+  const rec = memoria.leggi('record', {}), ch = chiaveRecord(c), prima = rec[ch] || 0, nuovo = g.profondita > prima; if (nuovo) { rec[ch] = +g.profondita.toFixed(1); memoria.scrivi('record', rec); }
   mostra('fine');
-  $('f-titolo').textContent = 'Partita finita · A ' + S.A + ' + B ' + S.B + (sim ? ' (segnale simulato)' : '');
-  $('f-prof').textContent = g.profondita.toFixed(1) + ' m';
-  $('f-punti').textContent = g.punti();
-  $('f-coer').textContent = Math.round(100 * st.sommaC / (st.tAttivo || 1)) + '%';
-  $('f-urti').textContent = st.urti; $('f-gemme').textContent = st.gemme;
-  $('f-raw').hidden = sim || !(S.flusso && S.flusso.raw && S.flusso.raw.length);
-  $('f-dettagli').textContent = 'Tempo coerente ' + Math.round(st.tCoerente) + ' s · in mezzo ' + Math.round(st.tNeutro) + ' s · non coerente ' + Math.round(st.tIncoerente) +
-    ' s · segnale non valido (nessun punto) ' + Math.round(st.tSospeso) + ' s' +
-    (st.tSospeso > 5 ? ' (per ampiezza: ' + Math.round(st.tAmpiezza) + ' s · per alte frequenze/muscoli: ' + Math.round(st.tAltaFreq) + ' s · dubbio: ' + Math.round(st.tDubbia) + ' s)' : '') +
-    '. Nel grafico: la linea è la profondità; sotto, verde = B coerente con il terreno, grigio = in parte, rosso = non coerente, nero = disturbo.';
-  disegnaRiepilogo();
-  salva();
+  const n = g.stelle(); $('f-stelle').innerHTML = STELLA.repeat(3); [...$('f-stelle').children].forEach((s, i) => s.classList.toggle('si', i < n)); $('f-stelle').setAttribute('aria-label', n + ' stelle su 3');
+  testo('f-titolo', g.profondita.toFixed(0) + ' metri sotto terra');
+  testo('f-record', (prima && nuovo ? 'Nuovo record! Prima era ' + prima.toFixed(0) + ' m.' : prima ? 'Il record è ' + prima.toFixed(0) + ' m.' : 'È il tuo primo record.') + ' Sei arrivato qui: ' + core.ZONE[g.zona].nome + '.');
+  testo('f-punti', String(g.punti())); testo('f-coer', Math.round(100 * coer) + '%'); testo('f-gemme', String(st.gemme)); testo('f-urti', String(st.urti));
+  $('f-quota-riga').hidden = !sens; testo('f-quota', Math.round(k.quota()) + '%');
+  testo('f-consiglio', consiglio(g, k, sens)); $('f-raw').hidden = !(fl && fl.raw && fl.raw.length); $('f-altro').open = false;
+  testo('f-dettagli', 'In sintonia ' + Math.round(st.tCoerente) + ' s, fuori ' + Math.round(st.tNeutro + st.tIncoerente) + ' s, fermo per gli urti ' + Math.round(st.tStordito) + ' s. ' +
+    (k.modo === 'tasto' ? 'La mente era comandata dal tasto: nessun segnale misurato. ' : 'Segnale non pulito per ' + Math.round(sporco) + ' s (ampiezza ' + Math.round(ks.tAmpiezza) + ' s, muscoli ' + Math.round(ks.tAltaFreq) + ' s, dubbio ' + Math.round(ks.tDubbio) + ' s, nessun dato ' + Math.round(ks.tAssente) + ' s). ') +
+    'Nel grafico: la linea è la discesa, i colori sono i terreni, le barre gialle in basso i momenti in sintonia' + (k.modo === 'computer' ? '. Segnale simulato.' : '.'));
+  disegnaRiepilogo($('riepilogo'), ser); $('f-ancora').focus(); salva();
+}
+/** Un solo consiglio: quello che farebbe guadagnare di piu'. */
+function consiglio(g, k, sens) {
+  const st = g.st, d = g.puntoDebole();
+  if (sens && k.quota() < 25 && k.modo === 'misto') return k.pesoMax === 0 ? 'Il sensore non distingue ancora bene i tuoi due stati: riprova la calibrazione con gli elettrodi ben fermi. Intanto il tasto basta per giocare.' : 'Il sensore ha guidato poco: tieni ferma la testa e rilassa la mascella, così il segnale si pulisce.';
+  if (st.tStordito > g.t * 0.12) return 'Gli urti ti sono costati ' + Math.round(st.tStordito) + ' secondi. Guarda più in basso e spostati prima.';
+  if (d && d.media < 0.6) return 'Il tuo punto debole è la ' + TERRE[d.tipo].nome.toLowerCase() + ': ' + { compatto: 'comincia a concentrarti appena la vedi arrivare.', duro: 'premi a lungo e lascia solo per un attimo.', medio: 'premi a piccoli colpi regolari.', morbido: 'pochi colpi brevi, poi lascia.', soffice: 'lascia andare prima di entrarci.' }[d.tipo];
+  if (st.tTurbo < g.t * 0.1) return 'Ottima sintonia. Nei tratti liberi prova a scavare più veloce' + (TOCCO ? '.' : ' con la freccia in giù.');
+  return 'Ottima discesa. Prova una difficoltà più alta o una partita più lunga.';
 }
 async function salva() {
-  const m = $('f-salvataggio'); m.className = 'msg'; m.textContent = 'Salvo nel database…'; $('f-riprova').hidden = true;
-  try { const id = await api.salvaPartita(S.riga); m.className = 'msg ok'; m.textContent = (api.modoAttuale() === 'server' ? 'Salvata nel database locale come partita #' : 'Salvata in questo browser come partita #') + id + '.'; }
+  const m = $('f-salvataggio'); m.className = 'msg'; m.textContent = 'Salvo…'; $('f-riprova').hidden = true;
+  try { const id = await api.salvaPartita(S.riga); m.className = 'msg ok'; m.textContent = 'Salvata come partita ' + id + (api.modoAttuale() === 'server' ? ' nel database di questo computer.' : ' in questo browser.'); }
   catch (e) { m.className = 'msg err'; m.textContent = 'Non sono riuscito a salvare: ' + e.message; $('f-riprova').hidden = false; }
 }
-$('f-riprova').onclick = salva;
-$('f-raw').onclick = () => { if (S.flusso) { S.flusso.scarica(); $('f-salvataggio').textContent += ' · Segnale grezzo scaricato (file locale: non metterlo nel repository).'; } };
+$('f-riprova').onclick = salva; $('f-raw').onclick = () => S.flusso && S.flusso.scarica();
 $('f-ancora').onclick = () => avviaPartita();
-$('f-home').onclick = () => { if (S.flusso) { S.flusso.chiudi(); S.flusso = null; } mostra('home'); aggiornaHome(); };
+$('f-home').onclick = () => { chiudiSensore(); mostra('home'); };
+function chiudiSensore() { if (S.flusso) { S.flusso.chiudi(); S.flusso = null; S.worker = null; } }
 
-function disegnaRiepilogo() {
-  const c = $('riepilogo').getContext('2d'), W = 720, H = 180, s = S.serie;
-  c.clearRect(0, 0, W, H); c.fillStyle = '#10161c'; c.fillRect(0, 0, W, H);
-  if (s.length < 2) return;
-  const maxD = Math.max(1, ...s.map((r) => r.depth_m)), tMax = s[s.length - 1].t || 1, bw = W / s.length;
-  s.forEach((r, i) => {
-    const col = r.state === 'artefatto' ? '#000' : r.coherence >= 0.5 ? '#34d399' : r.coherence >= 0.2 ? '#6b7280' : '#f87171';
-    c.fillStyle = col; c.fillRect(i * bw, H - 22, Math.ceil(bw), 14);
-  });
-  c.strokeStyle = '#f2b84b'; c.lineWidth = 2; c.beginPath();
-  s.forEach((r, i) => { const x = r.t / tMax * (W - 4) + 2, y = 8 + (H - 40) * (r.depth_m / maxD); if (i) c.lineTo(x, y); else c.moveTo(x, y); });
-  c.stroke(); c.fillStyle = '#9db0c0'; c.font = '12px system-ui'; c.fillText(maxD.toFixed(0) + ' m', 6, H - 28);
+/* ------------------------------------------------------------------ pausa e tasti singoli */
+let primaPausa = 'corsa';
+function pausa(si) {
+  if (si && !['corsa', 'guida'].includes(S.fase)) return; if (!si && S.fase !== 'pausa') return;
+  if (si) { primaPausa = S.fase; S.fase = 'pausa'; } else { S.fase = primaPausa; S.prev = performance.now(); }
+  $('pausa').hidden = !si; S.music.pausa(si); ing.azzera(); if (si) $('p-continua').focus(); else if (document.activeElement) document.activeElement.blur();
+}
+$('b-pausa').onclick = () => (S.fase === 'attesa' || S.fase === 'idle' ? esci() : pausa(true)); $('p-continua').onclick = () => pausa(false); $('p-esci').onclick = esci;
+document.addEventListener('visibilitychange', () => { if (document.hidden) pausa(true); });
+function esci() { S.fase = 'idle'; $('pausa').hidden = true; velo(''); S.music.stop(); S.lezione = null; fermaWorker(); chiudiSensore(); mostra('home'); }
+function premuto(codice) {
+  if (codice === 'Escape' || codice === 'KeyP') { if (S.fase === 'pausa') pausa(false); else if (S.fase === 'attesa' || S.fase === 'idle') esci(); else pausa(true); }
+  if (codice === 'KeyM') { vol.value = +vol.value ? 0 : 0.5; vol.oninput(); }
+  if (codice === 'KeyJ' && S.conf && S.conf.mente === 'computer' && S.worker) S.worker.postMessage({ type: 'mascella', s: 3 });   // prova: un disturbo muscolare finto
 }
 
-/* ------------------------------------------------------------------ tastiera */
-const CONTROLLATI = new Set(['ArrowLeft', 'ArrowRight', 'ArrowDown', 'ArrowUp', 'Space']);
-window.addEventListener('keydown', (e) => {
-  if (S.schermata !== 'gioco') return;
-  if (CONTROLLATI.has(e.code)) e.preventDefault();
-  S.keys.add(e.code);
-  if (e.code === 'Escape') { annulla(); return; }
-  const p = S.music.p, d = { KeyQ: ['tempo', 6], KeyA: ['tempo', -6], KeyW: ['densita', .05], KeyS: ['densita', -.05],
-    KeyE: ['morbidezza', .05], KeyD: ['morbidezza', -.05] }[e.code];
-  if (d) { S.music.set({ [d[0]]: p[d[0]] + d[1] }); aggiornaSlider(); }
-  if (e.code === 'KeyJ' && S.worker && S.persona !== 'sensore') S.worker.postMessage({ type: 'mascella', s: 3 });
-});
-window.addEventListener('keyup', (e) => S.keys.delete(e.code));
-window.addEventListener('blur', () => S.keys.clear());
-function annulla() {
-  S.fase = 'idle'; S.music.stop();
-  if (S.persona === 'sensore') { if (S.flusso) { S.flusso.chiudi(); S.flusso = null; } S.worker = null; }
-  else if (S.worker) { S.worker.terminate(); S.worker = null; }
-  mostra('home'); msgHome('Partita interrotta: non è stata salvata.'); aggiornaHome();
-}
-
-aggiornaHome();
-if (sensoreDisponibile()) { const o = $('opt-sensore'); o.disabled = false; o.textContent = 'Sensore EEG (USB): Arduino + elettrodi'; }
+spiega(); mostra('home'); archivio.aggiorna().catch(() => {});
+if (!memoria.leggi('guida', false) && !Object.keys(memoria.leggi('record', {})).length) $('guida').textContent = 'Impara in un minuto';
+document.fonts && document.fonts.load('800 20px Grandstander').catch(() => {});
+requestAnimationFrame(ciclo);
