@@ -21,6 +21,8 @@ EEG e, guidato dalla musica di A, cambia il proprio stato mentale
 la condizione del gioco (esempio originale: terreno compatto/soffice per una talpa
 che scava). Vedi [`docs/02-richieste-originali.md`](docs/02-richieste-originali.md).
 
+> **Per riprendere il lavoro: [`RIPARTIRE.md`](RIPARTIRE.md).**
+
 ## Ordine di lettura consigliato
 
 1. [`docs/02-richieste-originali.md`](docs/02-richieste-originali.md) - **cosa e' stato chiesto** (requisiti `R-01...R-13`).
