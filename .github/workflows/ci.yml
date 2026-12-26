@@ -31,7 +31,7 @@ jobs:
           # 3.8 e' il minimo dichiarato. ubuntu-22.04 perche' li' 3.8 e' sicuramente disponibile;
           # su macOS (arm64) setup-python non offre la 3.8, quindi li' il minimo testato e' 3.9.
           - {os: ubuntu-22.04,  python: "3.8"}
-          - {os: ubuntu-latest, python: "3.9"}
+          - {os: ubuntu-22.04,  python: "3.9"}   # ubuntu-latest (26.04) non offre piu' la 3.9
           - {os: ubuntu-latest, python: "3.11"}
           - {os: ubuntu-latest, python: "3.13"}
           - {os: windows-latest, python: "3.9"}
